@@ -1057,10 +1057,10 @@ body::before {
   gap: 6px;
   flex-shrink: 0;
   padding: 0 10px;
-  border: 1px solid #365779;
+  border: 1px solid #52749a;
   border-radius: 8px;
-  background: #080d18;
-  color: #65aaff;
+  background: #203650;
+  color: #ffffff;
 }
 
 .summary-discount-input input {
@@ -1070,7 +1070,7 @@ body::before {
   border: 0;
   outline: 0;
   background: transparent;
-  color: #65aaff;
+  color: #ffffff;
   font-size: 15px;
   font-weight: 800;
   text-align: right;
@@ -1085,9 +1085,14 @@ body::before {
 }
 
 .summary-discount-input span {
-  color: #65aaff;
+  color: #ffffff;
   font-size: 13px;
   font-weight: 900;
+}
+
+.summary-discount-input input[readonly] {
+  cursor: default;
+  opacity: 1;
 }
 
 .summary-totals {
@@ -1695,4 +1700,28 @@ body::before { opacity: .025; }
   .footer-brand { gap: 7px; }
   .footer-logo { width: 56px; height: 48px; flex-basis: 56px; }
   .footer-name { font-size: 11px; }
+}
+
+/* Barra de percentual do repasse: respeita a identidade de cada tema. */
+.summary-modal .summary-discount-panel {
+  background: var(--surface-light);
+  border: 1px solid var(--border);
+}
+.summary-modal .summary-discount-copy label {
+  color: var(--text);
+}
+.summary-modal .summary-discount-copy small {
+  color: var(--muted);
+}
+
+/* No tema claro, a barra fica clara com texto escuro. */
+:root[data-theme="light"] .summary-modal .summary-discount-panel {
+  background: #f1f6fb;
+  border-color: #d8e1eb;
+}
+:root[data-theme="light"] .summary-modal .summary-discount-copy label {
+  color: #26384b;
+}
+:root[data-theme="light"] .summary-modal .summary-discount-copy small {
+  color: #64748b;
 }

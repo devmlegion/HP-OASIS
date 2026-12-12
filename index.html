@@ -70,18 +70,18 @@
       <div class="summary-scroll" id="summaryList"><div class="summary-empty">Nenhum produto selecionado.</div></div>
       <div class="summary-discount-panel">
         <div class="summary-discount-copy">
-          <label for="discountPercent">Aplicar Desconto</label>
+          <label for="discountPercent">Percentual do Repasse</label>
         </div>
         <div class="summary-discount-input">
-          <input id="discountPercent" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0" aria-label="Desconto em porcentagem">
+          <input id="discountPercent" type="text" value="30" readonly aria-label="Percentual do repasse: 30 por cento">
           <span>%</span>
         </div>
       </div>
       <div class="summary-totals">
         <div><span>Subtotal</span><strong id="summarySubtotal">R$ 0,00</strong></div>
-        <div><span>Desconto</span><strong id="summaryDiscountValue">− R$ 0,00</strong></div>
+        <div><span>Repasse</span><strong id="summaryDiscountValue">− R$ 0,00</strong></div>
       </div>
-      <footer class="summary-footer"><span>Total final</span><strong id="summaryTotal">R$ 0,00</strong></footer>
+      <footer class="summary-footer"><span>Lucro Final</span><strong id="summaryTotal">R$ 0,00</strong></footer>
     </section>
   </div>
 </body>

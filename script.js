@@ -73,7 +73,7 @@ function changeQuantity(name, amount) {
 
 function clearAll() {
   Object.keys(quantities).forEach(name => quantities[name] = 0);
-  discountInput.value = "";
+  discountInput.value = "30";
   render();
 }
 
@@ -259,15 +259,12 @@ function getGrossTotal() {
 
 function updateSummaryTotals() {
   const subtotal = getGrossTotal();
-  const rawPercent = discountInput.value.trim();
-  let percent = rawPercent === "" ? 0 : Number(rawPercent);
-  if (!Number.isFinite(percent)) percent = 0;
-  percent = Math.min(100, Math.max(0, percent));
-  if (rawPercent !== "" && Number(rawPercent) !== percent) discountInput.value = String(percent);
-  const discount = subtotal * percent / 100;
-  const finalTotal = subtotal - discount;
+  const percent = 30;
+  const repasse = subtotal * percent / 100;
+  const finalTotal = subtotal - repasse;
+  discountInput.value = "30";
   document.getElementById("summarySubtotal").textContent = money(subtotal);
-  document.getElementById("summaryDiscountValue").textContent = `− ${money(discount)}`;
+  document.getElementById("summaryDiscountValue").textContent = `− ${money(repasse)}`;
   document.getElementById("summaryTotal").textContent = money(finalTotal);
 }
 
@@ -314,16 +311,6 @@ function render() {
   }
   if (summaryOverlay.classList.contains("visible")) updateSummary();
 }
-
-discountInput.addEventListener("input", updateSummaryTotals);
-discountInput.addEventListener("change", () => {
-  const value = discountInput.value.trim();
-  if (value !== "") {
-    const numeric = Number(value);
-    discountInput.value = Number.isFinite(numeric) ? String(Math.min(100, Math.max(0, numeric))) : "";
-  }
-  updateSummaryTotals();
-});
 
 catalog.addEventListener("click", event => {
   const actionButton = event.target.closest("[data-action]");
