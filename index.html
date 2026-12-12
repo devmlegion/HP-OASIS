@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#080d18">
+  <title>Hospital do Sul | Calculadora</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <div class="container">
+    <header class="total-panel">
+      <div class="header-tools">
+        <button type="button" class="header-action summary-button" onclick="openSummary()" aria-label="Abrir resumo do pedido" title="Resumo do pedido">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 4h-2a2 2 0 0 0-2 2v14h16V6a2 2 0 0 0-2-2h-2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M8 11h8M8 15h8M8 18h5"/>
+          </svg>
+          <span>Relatório</span>
+        </button>
+        <button type="button" class="header-action theme-toggle" id="themeToggle" onclick="toggleTheme()" aria-label="Ativar tema claro" title="Alternar tema">
+          <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+          <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg>
+          <span class="theme-label">Tema</span>
+        </button>
+      </div>
+      <div class="total-center">
+        <div class="total-label">Valor total do pedido</div>
+        <div id="total">R$ 0,00</div>
+      </div>
+      <button type="button" class="header-action trash-btn" onclick="clearAll()" aria-label="Limpar tudo" title="Limpar tudo">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/>
+        </svg>
+      </button>
+    </header>
+
+    <main class="app-layout" id="catalog">
+      <aside class="category-sidebar" id="categorySidebar" aria-label="Categorias"></aside>
+      <section class="category-workspace" id="categoryWorkspace" aria-live="polite"></section>
+    </main>
+  </div>
+
+  <footer class="company-footer">
+    <div class="footer-brand">
+      <div class="footer-logo"><img src="logo.png" alt="Logotipo Hospital do Sul"></div>
+      <div class="footer-name">Hospital do Sul<span>O A S I S</span></div>
+    </div>
+  </footer>
+
+  <div class="summary-overlay" id="summaryOverlay" aria-hidden="true" onclick="if(event.target===this)closeSummary()">
+    <section class="summary-modal" role="dialog" aria-modal="true" aria-labelledby="summaryTitle">
+      <header class="summary-header">
+        <div class="summary-header-main">
+          <svg class="summary-header-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17 9 11l4 4 8-9"/><path d="M16 6h5v5"/><path d="M5 21v-3M10 21v-6M15 21v-4M20 21v-7"/></svg>
+          <div class="summary-header-title">
+            <h2 id="summaryTitle">Resumo do pedido</h2>
+            <p>Itens selecionados para compra</p>
+          </div>
+        </div>
+        <button type="button" class="summary-close" onclick="closeSummary()" aria-label="Fechar resumo">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m18 6-12 12M6 6l12 12"/></svg>
+        </button>
+      </header>
+      <div class="summary-watermark" aria-hidden="true"></div>
+      <div class="summary-counters">
+        <div class="summary-counter"><span class="counter-number" id="summaryTypes">0</span><span class="counter-label">Tipos de produtos</span></div>
+        <div class="summary-counter"><span class="counter-number" id="summaryUnits">0</span><span class="counter-label">Total de unidades</span></div>
+      </div>
+      <div class="summary-scroll" id="summaryList"><div class="summary-empty">Nenhum produto selecionado.</div></div>
+      <div class="summary-discount-panel">
+        <div class="summary-discount-copy">
+          <label for="discountPercent">Aplicar Desconto</label>
+        </div>
+        <div class="summary-discount-input">
+          <input id="discountPercent" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0" aria-label="Desconto em porcentagem">
+          <span>%</span>
+        </div>
+      </div>
+      <div class="summary-totals">
+        <div><span>Subtotal</span><strong id="summarySubtotal">R$ 0,00</strong></div>
+        <div><span>Desconto</span><strong id="summaryDiscountValue">− R$ 0,00</strong></div>
+      </div>
+      <footer class="summary-footer"><span>Total final</span><strong id="summaryTotal">R$ 0,00</strong></footer>
+    </section>
+  </div>
+</body>
+</html>
