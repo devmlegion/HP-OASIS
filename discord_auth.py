@@ -77,22 +77,54 @@ def authorize(config,now=None):
     params={"client_id":config.client_id,"response_type":"code","redirect_uri":config.redirect_uri,"scope":"identify guilds.members.read","state":state}
     return "https://discord.com/oauth2/authorize?"+urlencode(params),cookie(STATE_COOKIE,state_value,STATE_SECONDS)
 
-def discord_json(path,token=None,form=None,opener=urlopen):
-    headers={"Accept":"application/json","User-Agent":"HP-OASIS-RP/1.0"}
-    data=None
-    if token:headers["Authorization"]="Bearer "+token
-    if form is not None:
-        headers["Content-Type"]="application/x-www-form-urlencoded"
-        data=urlencode(form).encode()
-    req=Request(DISCORD+path,data=data,headers=headers,method="POST" if data is not None else "GET")
-    try:
-        with opener(req,timeout=10) as response:return json.loads(response.read())
-    except HTTPError as e:
-        if e.code in (400,401,403,404):raise AuthError("Acesso ao Discord não autorizado.",403) from None
-        raise AuthError("Discord indisponível temporariamente.",503) from None
-    except (URLError,OSError,ValueError):
-        raise AuthError("Discord indisponível temporariamente.",503) from None
+def discord_json(path, token=None, form=None, opener=urlopen):
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "HP-OASIS-RP/1.0"
+    }
 
+    data = None
+
+    if token:
+        headers["Authorization"] = "Bearer " + token
+
+    if form is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        data = urlencode(form).encode()
+
+    req = Request(
+        DISCORD + path,
+        data=data,
+        headers=headers,
+        method="POST" if data is not None else "GET"
+    )
+
+    try:
+        with opener(req, timeout=10) as response:
+            return json.loads(response.read())
+
+    except HTTPError as e:
+        print(f"Discord API - HTTP {e.code}", flush=True)
+
+        if e.code in (400, 401, 403, 404):
+            raise AuthError(
+                "Acesso ao Discord não autorizado.", 403
+            ) from None
+
+        raise AuthError(
+            "Discord indisponível temporariamente.", 503
+        ) from None
+
+    except (URLError, OSError, ValueError) as e:
+        print(
+            f"Discord API - Falha: {type(e).__name__}",
+            flush=True
+        )
+
+        raise AuthError(
+            "Discord indisponível temporariamente.", 503
+        ) from None
+    
 def verify_membership(config,token,opener=urlopen):
     member=discord_json(f"/users/@me/guilds/{config.guild_id}/member",token=token,opener=opener)
     if config.role_id not in member.get("roles",[]):
