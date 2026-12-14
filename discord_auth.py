@@ -11,6 +11,7 @@ DISCORD="https://discord.com/api/v10"
 SESSION_COOKIE="__Host-hp_session"
 STATE_COOKIE="__Host-hp_oauth_state"
 SESSION_SECONDS=7200
+ROLE_CHECK_SECONDS=300
 STATE_SECONDS=600
 
 class AuthError(Exception):
@@ -144,6 +145,7 @@ def verify_membership(config,token,opener=urlopen):
     return {"discord_id":uid,"name":str(member.get("nick") or user.get("global_name") or user.get("username") or "Médico Administrativo")}
 
 def callback(config,params,cookie_header,opener=urlopen,now=None):
+    clock_override=now
     now=int(time.time()) if now is None else int(now)
     state_cookie=unseal(config,read_cookie(cookie_header,STATE_COOKIE),"oauth_state",now)
     state=str(params.get("state") or "")
@@ -156,15 +158,26 @@ def callback(config,params,cookie_header,opener=urlopen,now=None):
     if not token or oauth.get("token_type","").lower()!="bearer":raise AuthError("Discord não retornou uma sessão válida.")
     actor=verify_membership(config,token,opener)
     expires=now+min(SESSION_SECONDS,int(oauth.get("expires_in",SESSION_SECONDS)))
-    if expires<=now:raise AuthError("Sessão Discord expirada.")
-    data={"purpose":"session","token":token,"discord_id":actor["discord_id"],"name":actor["name"],"expires":expires}
+    checked_at=int(time.time()) if clock_override is None else now
+    if expires<=checked_at:raise AuthError("Sessão Discord expirada.")
+    data={"purpose":"session","token":token,"discord_id":actor["discord_id"],"name":actor["name"],"expires":expires,"checked_at":checked_at,"guild_id":config.guild_id,"role_id":config.role_id}
     return cookie(SESSION_COOKIE,seal(config,data)),cookie(STATE_COOKIE,"",0)
 
-def session(config,cookie_header,opener=urlopen,now=None,recheck=True):
+def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None):
+    clock_override=now
+    now=int(time.time()) if now is None else int(now)
     data=unseal(config,read_cookie(cookie_header,SESSION_COOKIE),"session",now)
-    if recheck:
+    checked=data.get("checked_at")
+    fresh=(type(checked) is int and 0<=now-checked<ROLE_CHECK_SECONDS
+           and data.get("guild_id")==config.guild_id and data.get("role_id")==config.role_id)
+    actor={"discord_id":data["discord_id"],"name":data["name"]}
+    if recheck and not fresh:
+        # Fail closed on an expired authorization: only Discord can renew it.
         actor=verify_membership(config,data["token"],opener)
         if actor["discord_id"]!=data["discord_id"]:raise AuthError("Sessão inválida.")
-    else:
-        actor={"discord_id":data["discord_id"],"name":data["name"]}
+        checked=int(time.time()) if clock_override is None else now
+        if checked>=data["expires"]:raise AuthError("Sessão expirada ou inválida.")
+        data.update(name=actor["name"],checked_at=checked,guild_id=config.guild_id,role_id=config.role_id)
+        # Renew the signed/encrypted authorization proof, not the session lifetime.
+        if renew is not None:renew(cookie(SESSION_COOKIE,seal(config,data)))
     return {**actor,"expires":data["expires"]}

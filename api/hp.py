@@ -53,6 +53,10 @@ class handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options","nosniff");self.send_header("Referrer-Policy","no-referrer")
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Content-Length",str(len(data)))
+        pending=getattr(self,"_renewed_session_cookie",None)
+        if pending and not any(c.startswith(SESSION_COOKIE+"=") for c in cookies):
+            self.send_header("Set-Cookie",pending)
+        self._renewed_session_cookie=None
         for c in cookies:self.send_header("Set-Cookie",c)
         if location:self.send_header("Location",location)
         for name,value in extra_headers:self.send_header(name,value)
@@ -70,7 +74,9 @@ class handler(BaseHTTPRequestHandler):
     def redir(self,location,cookies=()):
         self.reply(303,cookies=cookies,location=location)
     def current(self,config,recheck=True):
-        return session(config,self.headers.get("Cookie",""),recheck=recheck)
+        self._renewed_session_cookie=None
+        return session(config,self.headers.get("Cookie",""),recheck=recheck,
+                       renew=lambda value:setattr(self,"_renewed_session_cookie",value))
     def do_GET(self):
         route,params=self.route()
         try:
