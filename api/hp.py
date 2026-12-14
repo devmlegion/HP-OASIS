@@ -1,0 +1,126 @@
+"""HP-OASIS Vercel HTTP handler. All private routes check Discord authorization."""
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
+import json,sys
+
+ROOT=Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
+from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESSION_COOKIE,STATE_COOKIE
+from render_document import render_document
+from history_service import history_action
+from supabase_repository import RepositoryError
+from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES
+
+ROUTES={
+    "/painel":"panel","/script.js":"script","/style.css":"style",
+    "/api/auth/login":"login","/api/auth/callback":"callback",
+    "/api/auth/session":"session","/api/auth/logout":"logout",
+    "/api/documents/generate":"pdf","/api/documents/send":"send","/api/records/vaccination":"vaccination",
+    "/api/records/pregnancy":"pregnancy"
+}
+# Match the required fields in the panel; clients cannot bypass them with a direct API call.
+REQUIRED_FIELDS={
+    "adoption":"nome_mae id_mae telefone_mae idade_mae nome_filho id_filho sexo_filho nascimento_filho endereco parecer",
+    "weapons":"nome id nascimento sexo idade telefone endereco parecer",
+    "apprentice":"nome nascimento sexo id responsavel id_responsavel telefone_responsavel parecer",
+    "birth":"nome_bebe id_bebe data_nascimento hora_nascimento peso sexo nome_mae id_mae telefone_mae local_parto tipo_parto",
+    "pregnancyTest":"nome id telefone data_exame tipo_teste resultado",
+    "ultra3":"nome id telefone data_exame",
+    "ultra6":"nome id telefone data_exame",
+    "vaccination":"nome_crianca id_crianca nascimento_crianca sexo_crianca responsavel id_responsavel parentesco telefone_responsavel",
+    "gestante":"nome id telefone previsao_parto"
+}
+def validate_document_fields(key,values):
+    if not isinstance(key,str) or key not in REQUIRED_FIELDS or not isinstance(values,dict):
+        raise ValueError("Documento ou dados inválidos.")
+    for field in (REQUIRED_FIELDS[key]+" medico_nome medico_fonte").split():
+        value=values.get(field)
+        if not isinstance(value,(str,int,float)) or isinstance(value,bool) or not str(value).strip():
+            raise ValueError("Preencha todos os campos obrigatórios do documento.")
+    if key=="birth" and (values["tipo_parto"] not in ("Parto Normal","Parto Cesárea","Parto Fora do Hospital") or values["local_parto"] not in ("No Hospital","Em casa")):
+        raise ValueError("Selecione um tipo e local de parto válidos.")
+
+class handler(BaseHTTPRequestHandler):
+    def route(self):
+        parts=urlsplit(self.path)
+        params={k:v[0] for k,v in parse_qs(parts.query).items() if v}
+        return ROUTES.get(parts.path,params.get("_hp","") if parts.path in ("/api/hp","/api/hp.py") else ""),params
+    def reply(self,status,data=b"",ctype="application/json; charset=utf-8",cookies=(),location=None,extra_headers=()):
+        if isinstance(data,str):data=data.encode()
+        self.send_response(status)
+        self.send_header("Content-Type",ctype);self.send_header("Cache-Control","no-store, private")
+        self.send_header("X-Content-Type-Options","nosniff");self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Content-Length",str(len(data)))
+        for c in cookies:self.send_header("Set-Cookie",c)
+        if location:self.send_header("Location",location)
+        for name,value in extra_headers:self.send_header(name,value)
+        self.end_headers()
+        if data:self.wfile.write(data)
+    def json(self,status,data,cookies=()):
+        self.reply(status,json.dumps(data,ensure_ascii=False),cookies=cookies)
+    def redir(self,location,cookies=()):
+        self.reply(303,cookies=cookies,location=location)
+    def current(self,config,recheck=True):
+        return session(config,self.headers.get("Cookie",""),recheck=recheck)
+    def do_GET(self):
+        route,params=self.route()
+        try:
+            config=Config.load()
+            if route=="login":
+                location,c=authorize(config);return self.redir(location,[c])
+            if route=="callback":
+                cookies=callback(config,params,self.headers.get("Cookie",""))
+                return self.redir("/painel",cookies)
+            if route in ("panel","script","style"):
+                self.current(config,recheck=(route=="panel"))
+                filenames={"panel":("index.html","text/html; charset=utf-8"),"script":("script.js","text/javascript; charset=utf-8"),"style":("style.css","text/css; charset=utf-8")}
+                filename,ctype=filenames[route]
+                return self.reply(200,(ROOT/filename).read_bytes(),ctype)
+            if route=="session":
+                return self.json(200,self.current(config))
+            return self.json(404,{"message":"Rota não encontrada."})
+        except AuthError as e:
+            expired=cookie(SESSION_COOKIE,"",0)
+            if route in ("login","callback","panel"):
+                return self.redir("/?erro="+("indisponivel" if e.status==503 else "acesso"),[expired,cookie(STATE_COOKIE,"",0)])
+            return self.json(e.status,{"message":str(e)},[expired] if e.status in (401,403) else ())
+        except Exception:
+            return self.json(500,{"message":"Não foi possível concluir a solicitação."})
+    def do_POST(self):
+        route,_=self.route()
+        try:
+            config=Config.load()
+            if self.headers.get("Origin")!=config.origin:
+                return self.json(403,{"message":"Origem da solicitação não autorizada."})
+            if route=="logout":
+                return self.json(200,{"ok":True},[cookie(SESSION_COOKIE,"",0)])
+            actor=self.current(config)
+            if route not in ("pdf","send","vaccination","pregnancy"):
+                return self.json(404,{"message":"Rota não encontrada."})
+            n=int(self.headers.get("Content-Length","0"))
+            if route=="send":
+                if not 0<n<=MAX_PDF_BYTES or self.headers.get("Content-Type","")!="application/pdf":
+                    raise ValueError("PDF inválido ou grande demais.")
+                ticket=self.headers.get("X-HP-PDF-Ticket","")
+                if not ticket or len(ticket)>4096:raise ValueError("Documento não autorizado.")
+                return self.json(200,send_pdf(config,actor,ticket,self.rfile.read(n)))
+            if not 0<n<=65536:raise ValueError("Dados inválidos.")
+            if self.headers.get("Content-Type","").split(";")[0].strip()!="application/json":
+                raise ValueError("Formato de dados inválido.")
+            payload=json.loads(self.rfile.read(n))
+            if not isinstance(payload,dict):raise ValueError("Dados inválidos.")
+            if route=="pdf":
+                if not isinstance(payload.get("second",False),bool):raise ValueError("Segunda via inválida.")
+                validate_document_fields(payload.get("key"),payload.get("values"))
+                pdf=render_document(payload.get("key"),payload.get("values"),payload.get("second",False))
+                ticket=make_ticket(config,actor,payload.get("key"),payload.get("second",False),pdf)
+                return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
+            return self.json(200,history_action(route,payload,actor))
+        except AuthError as e:
+            return self.json(e.status,{"message":str(e)},[cookie(SESSION_COOKIE,"",0)] if e.status in (401,403) else ())
+        except RepositoryError as e:return self.json(409,{"message":str(e)})
+        except DeliveryError as e:return self.json(502,{"message":str(e)})
+        except (ValueError,TypeError,KeyError) as e:return self.json(400,{"message":str(e)})
+        except Exception:return self.json(500,{"message":"Não foi possível concluir a solicitação."})

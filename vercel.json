@@ -1,0 +1,58 @@
+{
+  "framework": null,
+  "outputDirectory": "public",
+  "functions": {
+    "api/auth/callback.py": {
+      "excludeFiles": "{dev_pdf_server.py,supabase/**,assets/timbrados/**,__pycache__/**,public/**}",
+      "maxDuration": 30,
+      "includeFiles": "{assets/pdf/**,index.html,script.js,style.css}"
+    },
+    "api/hp.py": {
+      "excludeFiles": "{dev_pdf_server.py,supabase/**,assets/timbrados/**,__pycache__/**,public/**}",
+      "maxDuration": 30,
+      "includeFiles": "{assets/pdf/**,index.html,script.js,style.css}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/painel",
+      "destination": "/api/hp?_hp=panel"
+    },
+    {
+      "source": "/script.js",
+      "destination": "/api/hp?_hp=script"
+    },
+    {
+      "source": "/style.css",
+      "destination": "/api/hp?_hp=style"
+    },
+    {
+      "source": "/api/auth/login",
+      "destination": "/api/hp?_hp=login"
+    },
+    {
+      "source": "/api/auth/session",
+      "destination": "/api/hp?_hp=session"
+    },
+    {
+      "source": "/api/auth/logout",
+      "destination": "/api/hp?_hp=logout"
+    },
+    {
+      "source": "/api/documents/generate",
+      "destination": "/api/hp?_hp=pdf"
+    },
+    {
+      "source": "/api/records/vaccination",
+      "destination": "/api/hp?_hp=vaccination"
+    },
+    {
+      "source": "/api/records/pregnancy",
+      "destination": "/api/hp?_hp=pregnancy"
+    },
+    {
+      "source": "/api/documents/send",
+      "destination": "/api/hp?_hp=send"
+    }
+  ]
+}

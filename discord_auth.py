@@ -1,0 +1,129 @@
+"""Discord OAuth2 session management, restricted to the configured guild and role."""
+from dataclasses import dataclass
+import os, json, time, secrets, hashlib, base64
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from http.cookies import SimpleCookie
+from cryptography.fernet import Fernet, InvalidToken
+
+DISCORD="https://discord.com/api/v10"
+SESSION_COOKIE="__Host-hp_session"
+STATE_COOKIE="__Host-hp_oauth_state"
+SESSION_SECONDS=7200
+STATE_SECONDS=600
+
+class AuthError(Exception):
+    def __init__(self,message,status=401):
+        super().__init__(message);self.status=status
+
+@dataclass(frozen=True)
+class Config:
+    client_id:str
+    client_secret:str
+    redirect_uri:str
+    guild_id:str
+    role_id:str
+    session_secret:str
+
+    @classmethod
+    def load(cls):
+        mapping=("DISCORD_CLIENT_ID","DISCORD_CLIENT_SECRET","DISCORD_REDIRECT_URI","DISCORD_GUILD_ID","DISCORD_ALLOWED_ROLE_ID","SESSION_SECRET")
+        values=[os.environ.get(name,"").strip() for name in mapping]
+        if not all(values):raise AuthError("Autenticação não configurada.",503)
+        if len(values[-1])<32:raise AuthError("Proteção da sessão não configurada.",503)
+        redirect=urlsplit(values[2])
+        if redirect.scheme!="https" or not redirect.hostname or redirect.path!="/api/auth/callback" or redirect.query or redirect.fragment or redirect.username or redirect.password:
+            raise AuthError("Endereço de retorno do Discord inválido.",503)
+        if not all(values[i].isdigit() for i in (0,3,4)):raise AuthError("Identificadores do Discord inválidos.",503)
+        return cls(*values)
+
+    @property
+    def origin(self):
+        p=urlsplit(self.redirect_uri);return f"{p.scheme}://{p.netloc}"
+
+def cipher(config):
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(config.session_secret.encode()).digest()))
+
+def seal(config,data):
+    return cipher(config).encrypt(json.dumps(data,separators=(",",":")).encode()).decode()
+
+def unseal(config,value,purpose,now=None):
+    now=int(time.time()) if now is None else int(now)
+    try:
+        data=json.loads(cipher(config).decrypt(value.encode()))
+        if not isinstance(data,dict) or data.get("purpose")!=purpose or not isinstance(data.get("expires"),int) or data["expires"]<=now:
+            raise ValueError()
+        return data
+    except (InvalidToken,ValueError,TypeError,AttributeError):
+        raise AuthError("Sessão expirada ou inválida.") from None
+
+def read_cookie(header,name):
+    try:
+        cookies=SimpleCookie();cookies.load(header or "")
+        return cookies[name].value if name in cookies else ""
+    except Exception:return ""
+
+def cookie(name,value,max_age=None):
+    # The session cookie deliberately has no Expires or Max-Age.
+    result=f"{name}={value}; Path=/; Secure; HttpOnly; SameSite=Lax"
+    if max_age is not None:result+=f"; Max-Age={max_age}"
+    return result
+
+def authorize(config,now=None):
+    now=int(time.time()) if now is None else int(now)
+    state=secrets.token_urlsafe(32)
+    state_value=seal(config,{"purpose":"oauth_state","state":state,"expires":now+STATE_SECONDS})
+    params={"client_id":config.client_id,"response_type":"code","redirect_uri":config.redirect_uri,"scope":"identify guilds.members.read","state":state}
+    return "https://discord.com/oauth2/authorize?"+urlencode(params),cookie(STATE_COOKIE,state_value,STATE_SECONDS)
+
+def discord_json(path,token=None,form=None,opener=urlopen):
+    headers={"Accept":"application/json","User-Agent":"HP-OASIS-RP/1.0"}
+    data=None
+    if token:headers["Authorization"]="Bearer "+token
+    if form is not None:
+        headers["Content-Type"]="application/x-www-form-urlencoded"
+        data=urlencode(form).encode()
+    req=Request(DISCORD+path,data=data,headers=headers,method="POST" if data is not None else "GET")
+    try:
+        with opener(req,timeout=10) as response:return json.loads(response.read())
+    except HTTPError as e:
+        if e.code in (400,401,403,404):raise AuthError("Acesso ao Discord não autorizado.",403) from None
+        raise AuthError("Discord indisponível temporariamente.",503) from None
+    except (URLError,OSError,ValueError):
+        raise AuthError("Discord indisponível temporariamente.",503) from None
+
+def verify_membership(config,token,opener=urlopen):
+    member=discord_json(f"/users/@me/guilds/{config.guild_id}/member",token=token,opener=opener)
+    if config.role_id not in member.get("roles",[]):
+        raise AuthError("Cargo Médico Administrativo necessário.",403)
+    user=member.get("user") or discord_json("/users/@me",token=token,opener=opener)
+    uid=str(user.get("id") or "")
+    if not uid.isdigit():raise AuthError("Identificação do Discord inválida.")
+    return {"discord_id":uid,"name":str(member.get("nick") or user.get("global_name") or user.get("username") or "Médico Administrativo")}
+
+def callback(config,params,cookie_header,opener=urlopen,now=None):
+    now=int(time.time()) if now is None else int(now)
+    state_cookie=unseal(config,read_cookie(cookie_header,STATE_COOKIE),"oauth_state",now)
+    state=str(params.get("state") or "")
+    if not state or not secrets.compare_digest(state,state_cookie["state"]):
+        raise AuthError("Solicitação de login inválida.")
+    if params.get("error") or not params.get("code"):
+        raise AuthError("Login cancelado ou não autorizado.",403)
+    oauth=discord_json("/oauth2/token",form={"client_id":config.client_id,"client_secret":config.client_secret,"grant_type":"authorization_code","code":params["code"],"redirect_uri":config.redirect_uri},opener=opener)
+    token=oauth.get("access_token")
+    if not token or oauth.get("token_type","").lower()!="bearer":raise AuthError("Discord não retornou uma sessão válida.")
+    actor=verify_membership(config,token,opener)
+    expires=now+min(SESSION_SECONDS,int(oauth.get("expires_in",SESSION_SECONDS)))
+    if expires<=now:raise AuthError("Sessão Discord expirada.")
+    data={"purpose":"session","token":token,"discord_id":actor["discord_id"],"name":actor["name"],"expires":expires}
+    return cookie(SESSION_COOKIE,seal(config,data)),cookie(STATE_COOKIE,"",0)
+
+def session(config,cookie_header,opener=urlopen,now=None,recheck=True):
+    data=unseal(config,read_cookie(cookie_header,SESSION_COOKIE),"session",now)
+    if recheck:
+        actor=verify_membership(config,data["token"],opener)
+        if actor["discord_id"]!=data["discord_id"]:raise AuthError("Sessão inválida.")
+    else:
+        actor={"discord_id":data["discord_id"],"name":data["name"]}
+    return {**actor,"expires":data["expires"]}

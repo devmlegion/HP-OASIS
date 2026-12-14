@@ -1,0 +1,132 @@
+"""Server-only Supabase adapter for the HP-OASIS roleplay records.
+A verified Discord identity must be supplied by the authenticated server route.
+No key or direct database request belongs in the browser.
+"""
+import os
+import json
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from datetime import date
+
+class RepositoryError(Exception):
+    pass
+
+class SupabaseRepository:
+    def __init__(self, url=None, key=None, opener=urlopen):
+        self.url=(url or os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL") or "").rstrip("/")
+        self.key=key or os.environ.get("SUPABASE_SECRET_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or ""
+        self.opener=opener
+        parts=urlsplit(self.url)
+        if parts.scheme!="https" or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment or parts.path:
+            raise RepositoryError("URL do Supabase não configurada.")
+        if not self.key or self.key.startswith("sb_publishable_"): raise RepositoryError("Chave privada do Supabase não configurada.")
+        # Legacy service_role uses a JWT; the newer secret key uses apikey only.
+        if not self.key.startswith("sb_secret_") and self.key.count(".")!=2: raise RepositoryError("Tipo de chave privada não reconhecido.")
+
+    def _request(self, resource, params=None, payload=None):
+        headers={"apikey":self.key,"Accept":"application/json"}
+        if not self.key.startswith("sb_secret_"):headers["Authorization"]="Bearer "+self.key
+        data=None
+        if payload is not None:
+            data=json.dumps(payload,ensure_ascii=False).encode()
+            headers["Content-Type"]="application/json"
+        url=self.url+"/rest/v1/"+resource
+        if params:url+="?"+urlencode(params)
+        req=Request(url,data=data,headers=headers,method="POST" if data is not None else "GET")
+        try:
+            with self.opener(req,timeout=15) as response:return json.loads(response.read())
+        except (HTTPError,OSError,ValueError):
+            # Never expose credentials, URL, or private database error details.
+            raise RepositoryError("Não foi possível acessar o histórico no Supabase.") from None
+
+    @staticmethod
+    def _id(value):
+        value=str(value or "").strip()
+        if not value or len(value)>80:raise ValueError("Informe um ID válido.")
+        return value
+
+    @staticmethod
+    def _doctor(identity):
+        # The caller must derive these fields from the authenticated Discord session.
+        if not isinstance(identity,dict) or not identity.get("discord_id") or not identity.get("name"):
+            raise ValueError("Profissional não autenticado.")
+        return {"p_medico_nome":str(identity["name"]),"p_medico_discord_id":str(identity["discord_id"])}
+
+    def vaccination(self,id_crianca):
+        id_crianca=self._id(id_crianca)
+        rows=self._request("pacientes",{"id_crianca":"eq."+id_crianca,"select":"*","limit":1})
+        if not rows:return None
+        patient=rows[0]
+        vaccinations=self._request("vacinacoes",{"id_crianca":"eq."+id_crianca,"select":"numero_vacina,data_aplicacao,observacoes,medico_nome,atualizado_em","order":"numero_vacina.asc"})
+        fields={"id_crianca":patient["id_crianca"],"nome_crianca":patient["nome_crianca"],"nascimento_crianca":patient["data_nascimento"],"sexo_crianca":patient["sexo"],"responsavel":patient["responsavel_legal"],"id_responsavel":patient["id_responsavel"],"parentesco":patient["parentesco"],"telefone_responsavel":patient["telefone_responsavel"]}
+        for record in vaccinations:
+            i=record["numero_vacina"]-1
+            if not 0<=i<13:continue
+            fields[f"vacina_data_{i}"]=record["data_aplicacao"]
+            fields[f"vacina_obs_{i}"]=record.get("observacoes") or ""
+            fields[f"vacina_medico_{i}"]=record["medico_nome"]
+            fields[f"vacina_rev_{i}"]=record.get("atualizado_em","")
+        return fields
+
+    def pregnancy(self,id_gestante):
+        id_gestante=self._id(id_gestante)
+        patients=self._request("gestantes",{"id_gestante":"eq."+id_gestante,"select":"*","limit":1})
+        if not patients:return None
+        patient=patients[0]
+        records=self._request("gestacoes",{"id_gestante":"eq."+id_gestante,"status":"eq.ativa","select":"id,previsao_parto","limit":1})
+        fields={"nome":patient["nome_gestante"],"id":id_gestante,"telefone":patient["telefone"]}
+        if not records:
+            return {"fields":fields,"gestacao_id":None}
+        gestation=records[0];key=gestation["id"]
+        fields["previsao_parto"]=gestation["previsao_parto"]
+        fields["gestacao_id"]=str(key)
+        visits=self._request("gestacao_consultas",{"id_gestacao":"eq."+str(key),"select":"numero_consulta,data_consulta,idade_gestacional,atualizado_em","order":"numero_consulta.asc"})
+        exams=self._request("gestacao_exames",{"id_gestacao":"eq."+str(key),"select":"numero_exame,data_realizacao,resultado,atualizado_em","order":"numero_exame.asc"})
+        for visit in visits:
+            i=visit["numero_consulta"]-1
+            if not 0<=i<9:continue
+            fields[f"gest_consulta_data_{i}"]=visit["data_consulta"]
+            fields[f"gest_consulta_idade_{i}"]=visit.get("idade_gestacional") or ""
+            fields[f"gest_consulta_rev_{i}"]=visit.get("atualizado_em","")
+        for exam in exams:
+            i=exam["numero_exame"]-1
+            if not 0<=i<7:continue
+            fields[f"gest_exame_data_{i}"]=exam["data_realizacao"]
+            fields[f"gest_exame_resultado_{i}"]=exam.get("resultado") or ""
+            fields[f"gest_exame_rev_{i}"]=exam.get("atualizado_em","")
+        return {"fields":fields,"gestacao_id":key}
+
+    @staticmethod
+    def _date(value):
+        value=str(value or "").strip()
+        if value:date.fromisoformat(value)
+        return value
+
+    def save_vaccination(self,values,identity):
+        # Use an atomic SQL function rather than independent writes: the record and
+        # its audit entry must succeed or roll back together.
+        keys=("id_crianca","nome_crianca","nascimento_crianca","sexo_crianca","responsavel","id_responsavel","parentesco","telefone_responsavel")
+        patient={key:str(values.get(key,"")).strip() for key in keys}
+        if any(not value for value in patient.values()):raise ValueError("Preencha todos os dados da criança e do responsável.")
+        self._id(patient["id_crianca"]);self._date(patient["nascimento_crianca"])
+        rows=[]
+        for i in range(13):
+            applied=self._date(values.get(f"vacina_data_{i}"))
+            if not applied:continue
+            rows.append({"numero_vacina":i+1,"data_aplicacao":applied,"observacoes":str(values.get(f"vacina_obs_{i}",""))[:25],"expected_updated_at":values.get(f"vacina_rev_{i}") or None})
+        return self._request("rpc/hp_salvar_vacinacao",payload={"p_paciente":patient,"p_vacinas":rows,**self._doctor(identity)})
+
+    def save_pregnancy(self,values,identity):
+        patient={key:str(values.get(key,"")).strip() for key in ("id","nome","telefone","previsao_parto")}
+        if any(not value for value in patient.values()):raise ValueError("Preencha os dados da gestante e a previsão do parto.")
+        self._id(patient["id"]);self._date(patient["previsao_parto"])
+        patient["gestacao_id"]=values.get("gestacao_id") or None
+        visits=[];exams=[]
+        for i in range(9):
+            applied=self._date(values.get(f"gest_consulta_data_{i}"))
+            if applied:visits.append({"numero_consulta":i+1,"data_consulta":applied,"idade_gestacional":str(values.get(f"gest_consulta_idade_{i}","")),"expected_updated_at":values.get(f"gest_consulta_rev_{i}") or None})
+        for i in range(7):
+            applied=self._date(values.get(f"gest_exame_data_{i}"))
+            if applied:exams.append({"numero_exame":i+1,"data_realizacao":applied,"resultado":str(values.get(f"gest_exame_resultado_{i}","")),"expected_updated_at":values.get(f"gest_exame_rev_{i}") or None})
+        return self._request("rpc/hp_salvar_gestacao",payload={"p_gestante":patient,"p_consultas":visits,"p_exames":exams,**self._doctor(identity)})

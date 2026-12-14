@@ -19,7 +19,7 @@ const data = [
       ["Laudo Psicológico – Adoção", 40000], ["Laudo Psicológico – Jovem Aprendiz", 10000]
     ]},
     { title: "Obstetrícia", icon: "pregnant", items: [
-      ["Consulta ( Obstetra )", 10000], ["Pré-Natal", 5000], ["Teste Beta HCG", 10000],
+      ["Consulta ( Obstetra )", 10000], ["Pré-Natal", 5000], ["Teste Beta HCG ( gravidez )", 10000],
       ["Parto Normal", 50000], ["Parto Cesárea", 40000], ["Parto Fora do Hospital", 65000]
     ]},
     { title: "Pediatria", icon: "baby", items: [
@@ -29,7 +29,8 @@ const data = [
   { category: "Documentos HP", icon: "fileText", access: "Apenas médicos", items: [
     ["2ª Via Laudo de Nascimento", 30000],
     ["2ª Via Laudo Psicológico – Jovem Aprendiz", 40000],
-    ["2ª Via Laudo Psicológico – Adoção", 70000]
+    ["2ª Via Laudo Psicológico – Adoção", 60000],
+    ["2ª Via Carteira de Vacinação", 40000]
   ]}
 ];
 
@@ -226,9 +227,7 @@ function renderCatalog() {
 
 function updateSummary() {
   const items = allItems().filter(item => quantityOf(item.name) > 0);
-  const units = items.reduce((sum, item) => sum + quantityOf(item.name), 0);
-  document.getElementById("summaryTypes").textContent = items.length;
-  document.getElementById("summaryUnits").textContent = units;
+  updatePatientAction(items);
 
   const list = document.getElementById("summaryList");
   if (!items.length) {
@@ -268,6 +267,370 @@ function updateSummaryTotals() {
   document.getElementById("summaryTotal").textContent = money(finalTotal);
 }
 
+
+const patientOverlay = document.getElementById("patientOverlay");
+let activePatientDocument = null;
+let patientHistoryState = null;
+let patientHistoryLoading = false;
+let historyRequestId = 0;
+let generatedPatientFiles = [];
+let patientEmissionId = 0;
+
+const vaccinationRows = [
+  ["BCG", "Única"], ["Hepatite B", "1ª Dose"], ["Pentavalente", "1ª Dose"],
+  ["VIP (Poliomielite)", "1ª Dose"], ["Pneumocócica 10V", "1ª Dose"], ["Rotavírus", "1ª Dose"],
+  ["Pentavalente", "2ª Dose"], ["VIP (Poliomielite)", "2ª Dose"], ["Pneumocócica 10V", "2ª Dose"],
+  ["Rotavírus", "2ª Dose"], ["Pentavalente", "3ª Dose"], ["VIP (Poliomielite)", "3ª Dose"], ["Tríplice Viral", "1ª Dose"]
+];
+
+const patientDocumentDefinitions = {
+  adoption: {
+    title: "Laudo Psicológico – Adoção", template: "psicologia-adocao.jpg", validity: null, kind: "psychology",
+    fields: [
+      ["Nome da Mãe", "nome_mae"], ["ID da Mãe", "id_mae"], ["Telefone da Mãe", "telefone_mae", "tel"], ["Idade da Mãe", "idade_mae", "number"],
+      ["Nome do Pai", "nome_pai", "text", null, { required: false }], ["ID do Pai", "id_pai", "text", null, { required: false }], ["Telefone do Pai", "telefone_pai", "tel", null, { required: false }], ["Idade do Pai", "idade_pai", "number", null, { required: false }],
+      ["Nome do(a) Filho(a)", "nome_filho"], ["ID do(a) Filho(a)", "id_filho"], ["Sexo do(a) Filho(a)", "sexo_filho", "select", ["Masculino", "Feminino"]], ["Data de nascimento do(a) Filho(a)", "nascimento_filho", "date"], ["Endereço / Residência", "endereco"]
+    ], extraFields: [["Parecer", "parecer", "select", ["APTOS", "INAPTOS"]], ["Observações", "observacoes", "textarea", 50]]
+  },
+  weapons: {
+    title: "Laudo Psicológico – Porte de Armas", template: "psicologia-porte-armas.jpg", validity: 15, kind: "psychology",
+    fields: [["Nome do paciente", "nome"], ["ID do paciente", "id"], ["Data de nascimento", "nascimento", "date"], ["Sexo", "sexo", "select", ["Masculino", "Feminino"]], ["Idade", "idade", "number"], ["Telefone", "telefone", "tel"], ["Endereço", "endereco"]],
+    extraFields: [["Parecer", "parecer", "select", ["APTO", "INAPTO"]], ["Observações", "observacoes", "textarea", 50]]
+  },
+  apprentice: {
+    title: "Laudo Psicológico – Jovem Aprendiz", template: "psicologia-jovem-aprendiz.jpg", validity: 15, kind: "psychology",
+    fields: [["Nome completo", "nome"], ["Data de nascimento", "nascimento", "date"], ["Sexo", "sexo", "select", ["Masculino", "Feminino"]], ["ID", "id"], ["Responsável legal", "responsavel"], ["ID do responsável", "id_responsavel"], ["Telefone do responsável", "telefone_responsavel", "tel"]],
+    extraFields: [["Parecer", "parecer", "select", ["APTO", "INAPTO"]], ["Observações", "observacoes", "textarea", 50]]
+  },
+  birth: {
+    title: "Laudo de Nascimento", template: "obstetricia-nascimento.png", validity: null, kind: "birth",
+    fields: [["Nome do recém-nascido", "nome_bebe"], ["ID", "id_bebe"], ["Data de nascimento", "data_nascimento", "date"], ["Hora de nascimento", "hora_nascimento", "time"], ["Peso", "peso"], ["Sexo", "sexo", "select", ["Feminino", "Masculino"]], ["Nome da mãe", "nome_mae"], ["ID da mãe", "id_mae"], ["Telefone da mãe", "telefone_mae", "tel"], ["Local do parto", "local_parto", "select", ["No Hospital", "Em casa"]]],
+    autoParto: true
+  },
+  pregnancyTest: {
+    title: "Teste de Gravidez — Beta HCG", kind: "pregnancyTest", validity: null,
+    fields: [["Nome da paciente", "nome"], ["ID da paciente", "id"], ["Telefone", "telefone", "tel"], ["Data do exame", "data_exame", "date"], ["Tipo de teste", "tipo_teste", "text", null, { value: "Beta-HCG Sanguíneo", readonly: true }], ["Resultado", "resultado", "select", ["POSITIVO", "NEGATIVO"]]],
+    extraFields: [["Observações", "observacoes", "textarea", 50]]
+  },
+  prenatal: {
+    title: "Pré-Natal — Ultrassonografia", kind: "prenatal", validity: null,
+    fields: [["Nome da paciente", "nome"], ["ID da paciente", "id"], ["Telefone", "telefone", "tel"], ["Data do exame", "data_exame", "date"], ["Ultrassonografia", "ultrassom", "select", ["3 meses", "6 meses"]], ["Gerar ou atualizar a Carteirinha da Gestante?", "carteirinha_gestante", "select", ["Não", "Sim"]]]
+  },
+  vaccination: {
+    title: "Carteira de Vacinação Infantil", template: "pediatria-carteira-vacina.png", validity: null, kind: "vaccination",
+    fields: [["Nome da criança", "nome_crianca"], ["ID da criança", "id_crianca"], ["Data de nascimento", "nascimento_crianca", "date"], ["Sexo", "sexo_crianca", "select", ["Feminino", "Masculino"]], ["Responsável legal", "responsavel"], ["ID do responsável", "id_responsavel"], ["Parentesco", "parentesco"], ["Telefone do responsável", "telefone_responsavel", "tel"]]
+  }
+};
+
+function getSelectedPatientDocuments(items = allItems().filter(item => quantityOf(item.name) > 0)) {
+  const names = new Set(items.map(item => item.name.toLowerCase()));
+  const has = name => names.has(name.toLowerCase());
+  const out = [];
+  const add = (key,second=false,sourceName="") => out.push({key,definition:patientDocumentDefinitions[key],second,sourceName});
+  const psychConsult=has("Consulta ( Psicólogo )");
+  if (psychConsult) {
+    if (has("Laudo Psicológico – Adoção")) add("adoption");
+    if (has("Laudo Psicológico – Porte de Armas")) add("weapons");
+    if (has("Laudo Psicológico – Jovem Aprendiz")) add("apprentice");
+  }
+  if (has("2ª Via Laudo Psicológico – Adoção")) add("adoption",true);
+  if (has("2ª Via Laudo Psicológico – Jovem Aprendiz")) add("apprentice",true);
+  if (has("2ª Via Laudo de Nascimento")) add("birth",true);
+  if (has("2ª Via Carteira de Vacinação")) add("vaccination",true);
+  if (has("Carteira de Vacinação")) add("vaccination");
+  if (has("Teste Beta HCG ( gravidez )")) add("pregnancyTest");
+  if (has("Pré-Natal")) add("prenatal");
+  for (const type of ["Parto Normal","Parto Cesárea","Parto Fora do Hospital"]) if (has(type)) add("birth",false,type);
+  return out;
+}
+function getSelectedPatientDocument(items) {
+  const docs=getSelectedPatientDocuments(items);
+  return docs.length===1 ? docs[0] : null;
+}
+
+function updatePatientAction(items) {
+  const button = document.getElementById("insertPatientData");
+  const hint = document.getElementById("patientActionHint");
+  const candidates = getSelectedPatientDocuments(items);
+  const selected = candidates.length===1 ? candidates[0] : null;
+  button.disabled = candidates.length===0;
+  button.title = selected ? `Preencher: ${selected.definition.title}` : candidates.length ? "Escolher um documento selecionado" : "Selecione o serviço ou documento correspondente.";
+  button.style.opacity = candidates.length ? "1" : ".55";
+  hint.textContent = selected ? `Documento identificado: ${selected.definition.title}${selected.second ? " (segunda via)" : ""}.` : candidates.length ? "Mais de um documento selecionado. Escolha qual deseja emitir." : "Selecione uma consulta, documento ou serviço para inserir os dados do paciente.";
+}
+
+function patientFieldMarkup([label, name, type = "text", optionsOrLimit, settings = {}]) {
+  const id = `patient-${name}`;
+  const required = settings.required === false || type === "textarea" ? "" : "required";
+  const val = settings.value || "";
+  if (type === "select") return `<div class="patient-field"><label for="${id}">${label}</label><select id="${id}" name="${name}" ${required}><option value="">Selecione</option>${optionsOrLimit.map(option => `<option value="${escapeHTML(option)}">${escapeHTML(option)}</option>`).join("")}</select></div>`;
+  if (type === "textarea") return `<div class="patient-field patient-field-wide" style="grid-column:1/-1"><label for="${id}">${label} (máximo ${optionsOrLimit} caracteres)</label><textarea id="${id}" name="${name}" maxlength="${optionsOrLimit}" rows="3" style="width:100%;min-height:78px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);padding:9px 11px;font:inherit;font-size:13px"></textarea></div>`;
+  return `<div class="patient-field"><label for="${id}">${label}</label><input id="${id}" name="${name}" type="${type}" ${type === "number" ? 'min="0" max="120"' : ""} ${settings.readonly ? "readonly" : ""} ${val ? `value="${escapeHTML(val)}"` : ""} ${required}></div>`;
+}
+
+const pregnancyVisits = ["Teste de Gravidez / Beta-HCG", "1ª Consulta Pré-Natal", "Consulta de Rotina", "Ultrassom (3 Meses)", "Consulta Trimestral", "Consulta Morfológica (6 Meses)", "Pré-Parto", "Parto", "Pós-Parto"];
+const pregnancyExams = ["Teste de Gravidez / Beta-HCG", "Exame de Sangue Completo", "Doppler Fetal", "Ultrassom Morfológico (3 meses)", "Ecografia", "Ultrassom Morfológico (6 meses)", "Exames Pré-Parto"];
+
+function pregnancyCardMarkup() {
+  const date = (key, label) => patientFieldMarkup([label, key, "date", null, {required: false}]);
+  const text = (key, label) => patientFieldMarkup([label, key, "text", null, {required: false}]);
+  const visits = pregnancyVisits.map((visit, i) => `<div style="grid-column:1/-1"><strong>${visit}</strong></div>${date("gest_consulta_data_"+i, "Data")}${text("gest_consulta_idade_"+i, "Idade gestacional")}`).join("");
+  const exams = pregnancyExams.map((exam, i) => `<div style="grid-column:1/-1"><strong>${exam}</strong></div>${date("gest_exame_data_"+i, "Data")}${i===0 ? patientFieldMarkup(["Resultado","gest_exame_resultado_"+i,"select",["POSITIVO","NEGATIVO"],{required:false}]) : text("gest_exame_resultado_"+i,"Resultado")}`).join("");
+  return `<section id="pregnancyCardFields" hidden style="grid-column:1/-1"><h3>Carteirinha da Gestante</h3><div class="patient-field"><button type="button" id="loadPregnancyRecord" class="patient-cancel-btn">Buscar histórico pelo ID informado</button><small id="pregnancyStatus">Consulte a gestação ativa antes de atualizar a carteirinha.</small></div><div class="patient-fields">${patientFieldMarkup(["Previsão do parto","previsao_parto","date"])}<div style="grid-column:1/-1"><strong>Cronograma de consultas</strong></div>${visits}<div style="grid-column:1/-1"><strong>Exames e procedimentos</strong></div>${exams}</div></section>`;
+}
+
+async function requestHistory(kind, payload) {
+  const response = await fetch(`/api/records/${kind}`, {
+    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.message || "Não foi possível acessar o histórico.");
+  return data;
+}
+
+function historyStatus(kind, message) {
+  const el = document.getElementById(kind === "vaccination" ? "vaccinationStatus" : "pregnancyStatus");
+  if (el) el.textContent = message;
+}
+
+function applyHistoryFields(form, fields) {
+  Object.entries(fields || {}).forEach(([name,value]) => {
+    const input = form.elements.namedItem(name);
+    if (input) input.value = value ?? "";
+  });
+}
+
+async function loadPatientHistory(kind) {
+  const form = document.getElementById("patientForm");
+  const idInput = form.elements.namedItem(kind === "vaccination" ? "id_crianca" : "id");
+  const id = idInput.value.trim();
+  if (!id) { historyStatus(kind, "Informe o ID para buscar."); idInput.focus(); return; }
+  if (patientHistoryLoading) return;
+  const requestId = ++historyRequestId;
+  const previous = patientHistoryState;
+  const button = document.getElementById(kind === "vaccination" ? "loadVaccinationRecord" : "loadPregnancyRecord");
+  patientHistoryLoading = true; button.disabled = true;
+  const submitButton=form.querySelector(".patient-submit-btn"); submitButton.disabled=true;
+  historyStatus(kind, "Buscando histórico…");
+  if (previous && previous.id !== id) {
+    const names = kind === "vaccination" ? patientDocumentDefinitions.vaccination.fields.map(x=>x[1]) : ["nome","telefone","previsao_parto"];
+    for (const input of form.elements) {
+      if (input !== idInput && (names.includes(input.name) || /^(vacina_|gest_consulta_|gest_exame_)/.test(input.name))) input.value="";
+    }
+    patientHistoryState=null;
+  }
+  try {
+    const data = await requestHistory(kind,{action:"load",id});
+    if (requestId !== historyRequestId || idInput.value.trim() !== id || !activePatientDocument) return;
+    applyHistoryFields(form,data.fields);
+    patientHistoryState={kind,id,fields:data.fields || {},found:data.found,gestacao_id:data.gestacao_id || null};
+    historyStatus(kind,data.found ? "Histórico recuperado. Os registros existentes serão preservados." : "Nenhum cadastro encontrado. Preencha os dados para criar um novo.");
+  } catch (error) {
+    if (requestId === historyRequestId) {patientHistoryState=null;historyStatus(kind,error.message);}
+  } finally {
+    if (requestId === historyRequestId) { patientHistoryLoading=false;button.disabled=false;submitButton.disabled=false; }
+  }
+}
+
+async function savePatientHistory(kind, values) {
+  const id=String(values[kind==="vaccination" ? "id_crianca" : "id"] || "").trim();
+  if (!patientHistoryState || patientHistoryState.kind!==kind || patientHistoryState.id!==id)
+    throw new Error("Busque primeiro o histórico pelo ID para evitar duplicidade.");
+  const revisionFields=Object.fromEntries(Object.entries(patientHistoryState.fields).filter(([key]) => /_rev_\d+$/.test(key)));
+  const submission={...values,...revisionFields};
+  if(kind==="pregnancy")submission.gestacao_id=patientHistoryState.gestacao_id || "";
+  return await requestHistory(kind,{action:"save",values:submission});
+}
+
+function openPatientForm(selected = null) {
+  const candidates=getSelectedPatientDocuments();
+  if (!selected && candidates.length>1) {
+    clearGeneratedPatientFiles();
+    document.getElementById("patientFormTitle").textContent="Inserir Dados do Paciente";
+    document.getElementById("patientFormSubtitle").textContent="Selecione o documento que deseja emitir.";
+    const area=document.getElementById("patientFields");
+    area.innerHTML="";
+    for(const doc of candidates) {
+      const button=document.createElement("button");
+      button.type="button";button.className="patient-cancel-btn";
+      button.textContent=doc.definition.title+(doc.second?" — 2ª VIA":"")+(doc.sourceName?" — "+doc.sourceName:"");
+      button.style.gridColumn="1/-1";
+      button.addEventListener("click",()=>openPatientForm(doc));
+      area.appendChild(button);
+    }
+    document.querySelector(".patient-submit-btn").hidden=true;
+    patientOverlay.classList.add("visible");patientOverlay.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");
+    return;
+  }
+  selected=selected || candidates[0];
+  if (!selected) { alert("Selecione o serviço ou documento correspondente antes de inserir os dados."); return; }
+  clearGeneratedPatientFiles();
+  activePatientDocument = { ...selected.definition, key: selected.key, second: selected.second, sourceName:selected.sourceName };
+  document.querySelector(".patient-submit-btn").hidden=false;
+  patientHistoryState = null; patientHistoryLoading = false; historyRequestId++;
+  document.getElementById("patientFormTitle").textContent = activePatientDocument.title + (activePatientDocument.second ? " — 2ª VIA" : "");
+  document.getElementById("patientFormSubtitle").textContent = activePatientDocument.kind === "vaccination" ? "Informe o ID para recuperar uma carteira existente ou cadastrar uma nova." : "Preencha os dados para gerar o documento em PDF.";
+  let fields = activePatientDocument.fields.map(patientFieldMarkup).join("");
+  if (activePatientDocument.extraFields) fields += activePatientDocument.extraFields.map(patientFieldMarkup).join("");
+  if (activePatientDocument.kind === "birth") {
+    const selectedParto = allItems().find(item => quantityOf(item.name) > 0 && ["Parto Normal", "Parto Cesárea", "Parto Fora do Hospital"].includes(item.name));
+    const parto = activePatientDocument.sourceName || (selectedParto ? selectedParto.name : "");
+    fields += activePatientDocument.second
+      ? patientFieldMarkup(["Tipo do parto", "tipo_parto", "select", ["Parto Normal", "Parto Cesárea", "Parto Fora do Hospital"]])
+      : patientFieldMarkup(["Tipo do parto", "tipo_parto", "text", null, { value: parto, readonly: true }]);
+  }
+  if (activePatientDocument.kind === "vaccination") {
+    fields += `<div class="patient-field patient-field-wide" style="grid-column:1/-1"><label>Buscar carteira pelo ID da criança informado acima</label><button type="button" id="loadVaccinationRecord" class="patient-cancel-btn">Buscar histórico</button><small id="vaccinationStatus">Consulte o cadastro antes de preencher ou atualizar as vacinas.</small></div>`;
+    fields += `<div class="patient-field patient-field-wide" style="grid-column:1/-1"><strong>Registro das vacinas</strong></div>`;
+    fields += vaccinationRows.map(([vaccine, dose], index) => `<div class="patient-field patient-field-wide" style="grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;align-items:end"><label>${vaccine} — ${dose}</label><input aria-label="Data ${vaccine} ${dose}" name="vacina_data_${index}" type="date"><input aria-label="Observação ${vaccine} ${dose}" name="vacina_obs_${index}" type="text" maxlength="25" placeholder="Observação (25 caracteres)"><input aria-label="Médico/Enfermeiro responsável ${vaccine} ${dose}" name="vacina_medico_${index}" type="text" placeholder="Profissional responsável" readonly></div>`).join("");
+  }
+  if (activePatientDocument.kind === "prenatal") fields += pregnancyCardMarkup();
+  fields += patientFieldMarkup(["Nome do profissional responsável","medico_nome"]);
+  fields += patientFieldMarkup(["Fonte da assinatura","medico_fonte","select",["Manuscrita","Manuscrita forte","Cursiva"]]);
+  const validity = activePatientDocument.validity ? `<div class="patient-validity">Validade: 15 dias após a emissão. Data e validade serão calculadas automaticamente.</div>` : "";
+  document.getElementById("patientFields").innerHTML = fields + validity;
+  document.querySelector(".patient-submit-btn").textContent = "Gerar PDF";
+  document.getElementById("patientForm").reset();
+  const examDate = document.getElementById("patient-data_exame");
+  if (examDate) {
+    const now = new Date();
+    examDate.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+  }
+  if (activePatientDocument.kind === "prenatal") {
+    const choice = document.getElementById("patient-carteirinha_gestante");
+    const section = document.getElementById("pregnancyCardFields");
+    const update = () => {
+      section.hidden = choice.value !== "Sim";
+      section.querySelectorAll("input, select, textarea").forEach(input => input.disabled = section.hidden);
+    };
+    choice.addEventListener("change", update);
+    document.getElementById("loadPregnancyRecord").addEventListener("click", () => loadPatientHistory("pregnancy"));
+    update();
+  }
+  patientOverlay.classList.add("visible"); patientOverlay.setAttribute("aria-hidden", "false"); document.body.classList.add("modal-open");
+  if (activePatientDocument.kind === "vaccination") {
+    document.getElementById("loadVaccinationRecord").addEventListener("click", () => loadPatientHistory("vaccination"));
+  }
+}
+
+function closePatientForm() {
+  clearGeneratedPatientFiles();
+  patientOverlay.classList.remove("visible"); patientOverlay.setAttribute("aria-hidden", "true");
+  document.getElementById("patientForm").reset(); document.getElementById("patientFields").innerHTML = "";
+  activePatientDocument = null; patientHistoryState = null; patientHistoryLoading = false; historyRequestId++; document.querySelector(".patient-submit-btn").textContent = "Gerar PDF"; document.querySelector(".patient-submit-btn").disabled = false; document.querySelector(".patient-submit-btn").hidden=false; document.body.classList.toggle("modal-open",summaryOverlay.classList.contains("visible"));
+}
+
+function formatDateBR(date) { return date.toLocaleDateString("pt-BR"); }
+function dateFromInput(value) { return value ? formatDateBR(new Date(`${value}T12:00:00`)) : ""; }
+function dataURLFromBlob(blob) {
+  return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
+}
+function fitPDFText(pdf, text, x, y, maxWidth, fontSize = 11) {
+  const value = String(text ?? "").trim(); if (!value) return;
+  pdf.setFontSize(fontSize); let output = value;
+  while (pdf.getTextWidth(output) > maxWidth && fontSize > 7) { fontSize -= .5; pdf.setFontSize(fontSize); }
+  pdf.text(output, x, y);
+}
+
+function clearGeneratedPatientFiles() {
+  patientEmissionId++;
+  generatedPatientFiles.forEach(file => URL.revokeObjectURL(file.url));
+  generatedPatientFiles = [];
+  document.getElementById("patientPdfActions")?.remove();
+}
+
+async function generatePatientPDF() {
+  if (!activePatientDocument) return;
+  const form = document.getElementById("patientForm");
+  if (patientHistoryLoading || !form.reportValidity()) return;
+  clearGeneratedPatientFiles();
+  const emissionId = patientEmissionId;
+  let values = Object.fromEntries(new FormData(form).entries());
+  const definition = activePatientDocument;
+  const button = form.querySelector(".patient-submit-btn");
+  const priorText = button.textContent;
+  const jobs = definition.key === "prenatal"
+    ? [
+        { key: values.ultrassom === "3 meses" ? "ultra3" : "ultra6", title: `Ultrassom - ${values.ultrassom}`, second: false },
+        ...(values.carteirinha_gestante === "Sim" ? [{key: "gestante", title: "Carteirinha da Gestante", second: false}] : [])
+      ]
+    : [{key: definition.key, title: definition.title, second: definition.second}];
+  button.disabled = true; button.textContent = "Gerando PDF…";
+  const prepared = [];
+  try {
+    const historyKind = definition.key==="vaccination" ? "vaccination" :
+      (definition.key==="prenatal" && values.carteirinha_gestante==="Sim" ? "pregnancy" : null);
+    if (historyKind) {
+      button.textContent = "Salvando histórico…";
+      const result = await savePatientHistory(historyKind,values);
+      if (emissionId !== patientEmissionId) return;
+      if (!result.fields) throw new Error("Não foi possível recuperar o histórico salvo.");
+      const id=String(values[historyKind==="vaccination" ? "id_crianca" : "id"]).trim();
+      values={...values,...result.fields};
+      patientHistoryState={kind:historyKind,id,fields:result.fields,found:true,gestacao_id:result.gestacao_id || null};
+      applyHistoryFields(form,result.fields);
+      historyStatus(historyKind,"Histórico atualizado com sucesso.");
+      button.textContent="Gerando PDF…";
+    }
+    for (const job of jobs) {
+      const response = await fetch("/api/documents/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: job.key, second: job.second, values })
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.message || "Não foi possível gerar o documento.");
+      }
+      const blob = await response.blob();
+      if (blob.type !== "application/pdf") throw new Error("O servidor não retornou um PDF.");
+      const filename = (job.title + (job.second ? " - 2 via" : "")).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9]+/g,"-").toLowerCase()+".pdf";
+      const ticket=response.headers.get("X-HP-PDF-Ticket");
+      prepared.push({ title: job.title, filename, blob, ticket, url: URL.createObjectURL(blob) });
+    }
+    if (emissionId !== patientEmissionId) {
+      prepared.forEach(file => URL.revokeObjectURL(file.url)); return;
+    }
+    generatedPatientFiles = prepared;
+    const actions = document.createElement("div");
+    actions.id = "patientPdfActions";
+    actions.className = "patient-form-actions";
+    actions.style.flexWrap = "wrap";
+    for (const file of generatedPatientFiles) {
+      const link = document.createElement("a");
+      link.className = "patient-cancel-btn";
+      link.href = file.url; link.download = file.filename;
+      link.textContent = generatedPatientFiles.length > 1 ? `Baixar ${file.title}` : "Baixar PDF";
+      actions.appendChild(link);
+      if(file.ticket) {
+        const send=document.createElement("button");
+        send.type="button"; send.className="patient-submit-btn";
+        send.textContent=generatedPatientFiles.length>1 ? `Enviar ${file.title} ao Discord` : "Enviar ao Discord";
+        send.addEventListener("click",async()=>{
+          if(send.disabled)return;
+          send.disabled=true; const label=send.textContent; send.textContent="Enviando…";
+          try {
+            const response=await fetch("/api/documents/send",{
+              method:"POST",headers:{"Content-Type":"application/pdf","X-HP-PDF-Ticket":file.ticket},body:file.blob
+            });
+            const result=await response.json().catch(()=>null);
+            if(!response.ok || !result?.ok)throw new Error(result?.message || "O envio não foi confirmado. Verifique o canal antes de reenviar.");
+            send.textContent="Enviado ao Discord ✓";
+          } catch(error) {
+            send.textContent=label;send.disabled=false;alert(error.message);
+          }
+        });
+        actions.appendChild(send);
+      }
+    }
+    form.appendChild(actions);
+  } catch (error) {
+    prepared.forEach(file => URL.revokeObjectURL(file.url));
+    if (emissionId === patientEmissionId) alert(error.message);
+  } finally {
+    if (emissionId === patientEmissionId) { button.disabled = false; button.textContent = priorText; }
+  }
+}
 function openSummary() {
   updateSummary();
   summaryOverlay.classList.add("visible");
@@ -376,8 +739,9 @@ window.addEventListener("resize", () => {
 });
 
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") closeSummary();
+  if (event.key === "Escape") { closePatientForm(); closeSummary(); }
 });
+patientOverlay.addEventListener("click", event => { if (event.target === patientOverlay) closePatientForm(); });
 
 try {
   applyTheme(localStorage.getItem("hospitalSulTheme") || "dark");
@@ -386,3 +750,33 @@ try {
 }
 
 render();
+
+// Session authorization is checked on the server, not by the calculator.
+let hpSessionTimer = null;
+let hpCheckingSession = false;
+async function checkHpSession() {
+  if (hpCheckingSession) return;
+  hpCheckingSession=true;
+  try {
+    const response=await fetch("/api/auth/session",{cache:"no-store"});
+    if(response.status===401 || response.status===403) {
+      clearGeneratedPatientFiles();
+      window.location.replace("/?erro=acesso"); return;
+    }
+    if (response.ok) {
+      const data=await response.json();
+      if(hpSessionTimer) clearTimeout(hpSessionTimer);
+      const remaining=Math.max(0,data.expires*1000-Date.now());
+      hpSessionTimer=setTimeout(()=>window.location.replace("/?erro=acesso"),remaining);
+    }
+  } catch(_) { /* The next protected request still checks Discord membership. */ }
+  finally{hpCheckingSession=false;}
+}
+if(location.pathname==="/painel") {
+  let started=true;
+  try { started=sessionStorage.getItem("hpSessionStarted")==="1"; } catch(_) {}
+  if(!started) location.replace("/");
+  checkHpSession();
+  setInterval(checkHpSession,60000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkHpSession();});
+}

@@ -27,6 +27,7 @@
       <div class="total-center">
         <div class="total-label">Valor total do pedido</div>
         <div id="total">R$ 0,00</div>
+        <div class="institutional-notice"><span aria-hidden="true">⚠️</span><span>Tudo que for comercializado deverá ser repassado 30% para o Banco do Hospital do Sul.</span></div>
       </div>
       <button type="button" class="header-action trash-btn" onclick="clearAll()" aria-label="Limpar tudo" title="Limpar tudo">
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -63,9 +64,9 @@
         </button>
       </header>
       <div class="summary-watermark" aria-hidden="true"></div>
-      <div class="summary-counters">
-        <div class="summary-counter"><span class="counter-number" id="summaryTypes">0</span><span class="counter-label">Tipos de produtos</span></div>
-        <div class="summary-counter"><span class="counter-number" id="summaryUnits">0</span><span class="counter-label">Total de unidades</span></div>
+      <div class="summary-patient-action">
+        <button type="button" id="insertPatientData" class="insert-patient-btn" onclick="openPatientForm()">Inserir Dados do Paciente</button>
+        <p id="patientActionHint">Selecione uma consulta e o respectivo laudo para preencher os dados.</p>
       </div>
       <div class="summary-scroll" id="summaryList"><div class="summary-empty">Nenhum produto selecionado.</div></div>
       <div class="summary-discount-panel">
@@ -84,5 +85,13 @@
       <footer class="summary-footer"><span>Lucro Final</span><strong id="summaryTotal">R$ 0,00</strong></footer>
     </section>
   </div>
+
+  <div class="patient-overlay" id="patientOverlay" aria-hidden="true">
+    <section class="patient-modal" role="dialog" aria-modal="true" aria-labelledby="patientFormTitle">
+      <header class="patient-modal-header"><div><h2 id="patientFormTitle">Dados do paciente</h2><p id="patientFormSubtitle">Preencha os dados para emitir o documento.</p></div><button type="button" class="summary-close" onclick="closePatientForm()" aria-label="Fechar formulário">×</button></header>
+      <form id="patientForm" class="patient-form" onsubmit="event.preventDefault(); generatePatientPDF();"><div id="patientFields" class="patient-fields"></div><div class="patient-form-actions"><button type="button" class="patient-cancel-btn" onclick="closePatientForm()">Cancelar</button><button type="submit" class="patient-submit-btn">Gerar PDF</button></div></form>
+    </section>
+  </div>
+  
 </body>
 </html>

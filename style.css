@@ -1725,3 +1725,23 @@ body::before { opacity: .025; }
 :root[data-theme="light"] .summary-modal .summary-discount-copy small {
   color: #64748b;
 }
+
+/* AVISO INSTITUCIONAL E FORMULÁRIO DE DOCUMENTOS */
+.institutional-notice{display:flex;align-items:flex-start;justify-content:center;gap:7px;max-width:650px;margin:8px auto 0;color:#f2c36f;font-size:11px;line-height:1.4;font-weight:600;text-align:center}
+.institutional-notice span:first-child{flex:0 0 auto}
+.summary-patient-action{padding:14px 18px;border-bottom:1px solid var(--border);flex-shrink:0}
+.insert-patient-btn,.patient-submit-btn{width:100%;border:0;border-radius:9px;padding:12px 15px;background:var(--accent);color:#fff;font-weight:800;font-size:13px;cursor:pointer;transition:filter .2s}
+.insert-patient-btn:hover,.patient-submit-btn:hover{filter:brightness(1.12)}
+.summary-patient-action p{margin-top:7px;color:var(--muted);font-size:10px;line-height:1.4;text-align:center}
+.patient-overlay{position:fixed;inset:0;z-index:700;background:#000b;display:flex;align-items:center;justify-content:center;padding:16px;opacity:0;visibility:hidden;transition:.2s}
+.patient-overlay.visible{opacity:1;visibility:visible}
+.patient-modal{width:min(100%,650px);max-height:90vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:0 18px 60px #0009;overflow:hidden}
+.patient-modal-header{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:18px 20px;border-bottom:1px solid var(--border)}
+.patient-modal-header h2{font-size:17px}.patient-modal-header p{font-size:11px;color:var(--muted);margin-top:5px}
+.patient-form{overflow:auto;padding:18px 20px}.patient-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.patient-field{display:flex;flex-direction:column;gap:6px;min-width:0}.patient-field.full{grid-column:1/-1}.patient-field label{font-size:11px;color:var(--muted);font-weight:700}.patient-field input,.patient-field select{width:100%;min-height:41px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);padding:9px 11px;font:inherit;font-size:13px;outline:none}.patient-field input:focus,.patient-field select:focus{border-color:var(--accent)}
+.patient-validity{grid-column:1/-1;padding:10px 12px;border-radius:8px;background:var(--accent-light);color:var(--text);font-size:11px;line-height:1.5}
+.patient-form-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.patient-cancel-btn{padding:11px 16px;border:1px solid var(--border);border-radius:9px;background:transparent;color:var(--text);font-weight:700;cursor:pointer}.patient-submit-btn{width:auto;min-width:140px}
+:root[data-theme="light"] .institutional-notice{color:#8b5a08}
+:root[data-theme="light"] .patient-field input,:root[data-theme="light"] .patient-field select{background:#fff;color:#172235}
+@media(max-width:600px){.institutional-notice{font-size:9px;max-width:300px;margin-top:6px}.patient-modal{max-height:94vh}.patient-fields{grid-template-columns:1fr}.patient-field.full,.patient-validity{grid-column:auto}.patient-modal-header{padding:15px}.patient-form{padding:15px}.patient-form-actions{flex-direction:column-reverse}.patient-submit-btn,.patient-cancel-btn{width:100%}}
