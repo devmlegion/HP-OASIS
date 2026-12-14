@@ -1,6 +1,6 @@
 """Discord OAuth2 session management, restricted to the configured guild and role."""
 from dataclasses import dataclass
-import os, json, time, secrets, hashlib, base64
+import os, json, time, secrets, hashlib, base64, math
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -14,8 +14,8 @@ SESSION_SECONDS=7200
 STATE_SECONDS=600
 
 class AuthError(Exception):
-    def __init__(self,message,status=401):
-        super().__init__(message);self.status=status
+    def __init__(self,message,status=401,retry_after=None):
+        super().__init__(message);self.status=status;self.retry_after=retry_after
 
 @dataclass(frozen=True)
 class Config:
@@ -77,54 +77,63 @@ def authorize(config,now=None):
     params={"client_id":config.client_id,"response_type":"code","redirect_uri":config.redirect_uri,"scope":"identify guilds.members.read","state":state}
     return "https://discord.com/oauth2/authorize?"+urlencode(params),cookie(STATE_COOKIE,state_value,STATE_SECONDS)
 
-def discord_json(path, token=None, form=None, opener=urlopen):
-    headers = {
-        "Accept": "application/json",
-        "User-Agent": "HP-OASIS-RP/1.0"
-    }
+# Cooldowns are process-local; never reuse cached role authorization.
+_discord_cooldowns={}
 
-    data = None
-
-    if token:
-        headers["Authorization"] = "Bearer " + token
-
-    if form is not None:
-        headers["Content-Type"] = "application/x-www-form-urlencoded"
-        data = urlencode(form).encode()
-
-    req = Request(
-        DISCORD + path,
-        data=data,
-        headers=headers,
-        method="POST" if data is not None else "GET"
-    )
-
+def _rate_delay(error):
     try:
-        with opener(req, timeout=10) as response:
-            return json.loads(response.read())
+        delay=float(error.headers.get("Retry-After",""))
+        if math.isfinite(delay) and delay>=0:return max(1,math.ceil(delay))
+    except (ValueError,TypeError,OverflowError):pass
+    try:
+        delay=float(json.loads(error.read(8192)).get("retry_after"))
+        if math.isfinite(delay) and delay>=0:return max(1,math.ceil(delay))
+    except (ValueError,TypeError,AttributeError,OverflowError,OSError):pass
+    # A rate-limited proxy may omit Discord's retry header/body.
+    return 300
 
+def _rate_error(seconds):
+    return AuthError(f"Discord limitou as solicitações. Aguarde {seconds} segundos antes de tentar novamente.",503,seconds)
+
+def discord_json(path,token=None,form=None,opener=urlopen):
+    now=time.monotonic()
+    # Hash the identity for local bookkeeping; never print tokens or OAuth data.
+    actor=hashlib.sha256(token.encode()).hexdigest() if token else "oauth"
+    endpoint="oauth_token" if path=="/oauth2/token" else ("membership" if path.endswith("/member") else "identity")
+    key=(actor,endpoint)
+    global_key=("global","all")
+    actor_key=(actor,"all")
+    for k,until in list(_discord_cooldowns.items()):
+        if until<=now:_discord_cooldowns.pop(k,None)
+    wait=math.ceil(max(_discord_cooldowns.get(k,0) for k in (key,global_key,actor_key))-now)
+    if wait>0:raise _rate_error(wait)
+    headers={"Accept":"application/json","User-Agent":"HP-OASIS-RP/1.0"}
+    data=None
+    if token:headers["Authorization"]="Bearer "+token
+    if form is not None:
+        headers["Content-Type"]="application/x-www-form-urlencoded"
+        data=urlencode(form).encode()
+    req=Request(DISCORD+path,data=data,headers=headers,method="POST" if data is not None else "GET")
+    try:
+        with opener(req,timeout=10) as response:return json.loads(response.read())
     except HTTPError as e:
-        print(f"Discord API - HTTP {e.code}", flush=True)
+        if e.code==429:
+            seconds=_rate_delay(e)
+            scope=e.headers.get("X-RateLimit-Scope","")
+            if scope=="global" or e.headers.get("X-RateLimit-Global","").lower()=="true":
+                target=actor_key if token else global_key
+            elif scope=="user":target=key
+            else:target=global_key
+            _discord_cooldowns[target]=max(_discord_cooldowns.get(target,0),time.monotonic()+seconds)
+            print(f"Discord API - HTTP 429; endpoint={endpoint}; escopo={scope if scope in ('user','global','shared') else 'nao informado'}; retry_after={seconds}s",flush=True)
+            raise _rate_error(seconds) from None
+        print(f"Discord API - HTTP {e.code}; endpoint={endpoint}",flush=True)
+        if e.code in (400,401,403,404):raise AuthError("Acesso ao Discord não autorizado.",403) from None
+        raise AuthError("Discord indisponível temporariamente.",503) from None
+    except (URLError,OSError,ValueError) as e:
+        print(f"Discord API - Falha: {type(e).__name__}; endpoint={endpoint}",flush=True)
+        raise AuthError("Discord indisponível temporariamente.",503) from None
 
-        if e.code in (400, 401, 403, 404):
-            raise AuthError(
-                "Acesso ao Discord não autorizado.", 403
-            ) from None
-
-        raise AuthError(
-            "Discord indisponível temporariamente.", 503
-        ) from None
-
-    except (URLError, OSError, ValueError) as e:
-        print(
-            f"Discord API - Falha: {type(e).__name__}",
-            flush=True
-        )
-
-        raise AuthError(
-            "Discord indisponível temporariamente.", 503
-        ) from None
-    
 def verify_membership(config,token,opener=urlopen):
     member=discord_json(f"/users/@me/guilds/{config.guild_id}/member",token=token,opener=opener)
     if config.role_id not in member.get("roles",[]):

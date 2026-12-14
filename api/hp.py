@@ -60,6 +60,13 @@ class handler(BaseHTTPRequestHandler):
         if data:self.wfile.write(data)
     def json(self,status,data,cookies=()):
         self.reply(status,json.dumps(data,ensure_ascii=False),cookies=cookies)
+    def auth_failure(self,e):
+        data={"message":str(e)}
+        headers=[]
+        if e.retry_after is not None:
+            data["retry_after"]=e.retry_after
+            headers.append(("Retry-After",str(e.retry_after)))
+        return self.reply(e.status,json.dumps(data,ensure_ascii=False),cookies=[cookie(SESSION_COOKIE,"",0)] if e.status in (401,403) else (),extra_headers=headers)
     def redir(self,location,cookies=()):
         self.reply(303,cookies=cookies,location=location)
     def current(self,config,recheck=True):
@@ -84,8 +91,8 @@ class handler(BaseHTTPRequestHandler):
         except AuthError as e:
             expired=cookie(SESSION_COOKIE,"",0)
             if route in ("login","callback","panel"):
-                return self.redir("/?erro="+("indisponivel" if e.status==503 else "acesso"),[expired,cookie(STATE_COOKIE,"",0)])
-            return self.json(e.status,{"message":str(e)},[expired] if e.status in (401,403) else ())
+                return self.redir("/?erro="+("indisponivel" if e.status==503 else "acesso")+("&aguarde="+str(e.retry_after) if e.retry_after is not None else ""),[expired,cookie(STATE_COOKIE,"",0)] if e.status!=503 else [cookie(STATE_COOKIE,"",0)])
+            return self.auth_failure(e)
         except Exception:
             return self.json(500,{"message":"Não foi possível concluir a solicitação."})
     def do_POST(self):
@@ -119,7 +126,7 @@ class handler(BaseHTTPRequestHandler):
                 return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
             return self.json(200,history_action(route,payload,actor))
         except AuthError as e:
-            return self.json(e.status,{"message":str(e)},[cookie(SESSION_COOKIE,"",0)] if e.status in (401,403) else ())
+            return self.auth_failure(e)
         except RepositoryError as e:return self.json(409,{"message":str(e)})
         except DeliveryError as e:return self.json(502,{"message":str(e)})
         except (ValueError,TypeError,KeyError) as e:return self.json(400,{"message":str(e)})

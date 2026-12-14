@@ -752,31 +752,108 @@ try {
 render();
 
 // Session authorization is checked on the server, not by the calculator.
+
+const HP_SESSION_CHECK_MS = 5 * 60 * 1000;
+
 let hpSessionTimer = null;
 let hpCheckingSession = false;
+let hpNextSessionCheck = 0;
+
 async function checkHpSession() {
-  if (hpCheckingSession) return;
-  hpCheckingSession=true;
+
+  if (
+    document.hidden ||
+    hpCheckingSession ||
+    Date.now() < hpNextSessionCheck
+  ) return;
+
+  hpCheckingSession = true;
+  hpNextSessionCheck = Date.now() + HP_SESSION_CHECK_MS;
+
   try {
-    const response=await fetch("/api/auth/session",{cache:"no-store"});
-    if(response.status===401 || response.status===403) {
+
+    const response = await fetch(
+      "/api/auth/session",
+      { cache: "no-store" }
+    );
+
+    if (
+      response.status === 401 ||
+      response.status === 403
+    ) {
       clearGeneratedPatientFiles();
-      window.location.replace("/?erro=acesso"); return;
+      window.location.replace("/?erro=acesso");
+      return;
     }
+
     if (response.ok) {
-      const data=await response.json();
-      if(hpSessionTimer) clearTimeout(hpSessionTimer);
-      const remaining=Math.max(0,data.expires*1000-Date.now());
-      hpSessionTimer=setTimeout(()=>window.location.replace("/?erro=acesso"),remaining);
+
+      const data = await response.json();
+
+      if (hpSessionTimer) {
+        clearTimeout(hpSessionTimer);
+      }
+
+      const remaining = Math.max(
+        0,
+        data.expires * 1000 - Date.now()
+      );
+
+      hpSessionTimer = setTimeout(
+        () => window.location.replace("/?erro=acesso"),
+        remaining
+      );
+
+    } else if (
+      response.status === 503 ||
+      response.status === 429
+    ) {
+
+      const seconds = Number(
+        response.headers.get("Retry-After")
+      );
+
+      if (Number.isFinite(seconds) && seconds > 0) {
+        hpNextSessionCheck = Math.max(
+          hpNextSessionCheck,
+          Date.now() + seconds * 1000
+        );
+      }
     }
-  } catch(_) { /* The next protected request still checks Discord membership. */ }
-  finally{hpCheckingSession=false;}
+
+  } catch (_) {
+    // Operações protegidas continuam verificando o cargo.
+  } finally {
+    hpCheckingSession = false;
+  }
 }
-if(location.pathname==="/painel") {
-  let started=true;
-  try { started=sessionStorage.getItem("hpSessionStarted")==="1"; } catch(_) {}
-  if(!started) location.replace("/");
-  checkHpSession();
-  setInterval(checkHpSession,60000);
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkHpSession();});
+
+if (location.pathname === "/painel") {
+
+  let started = true;
+
+  try {
+    started =
+      sessionStorage.getItem("hpSessionStarted") === "1";
+  } catch (_) {}
+
+  if (!started) {
+
+    location.replace("/");
+
+  } else {
+
+    checkHpSession();
+
+    setInterval(
+      checkHpSession,
+      HP_SESSION_CHECK_MS
+    );
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        checkHpSession();
+      }
+    });
+  }
 }
