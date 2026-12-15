@@ -30,7 +30,7 @@ document.querySelector("a").addEventListener("click",()=>{
   try { sessionStorage.setItem("hpSessionStarted","1"); } catch(_) {}
 });
 const error=new URLSearchParams(location.search).get("erro");
-if(error){const el=document.getElementById("message");el.hidden=false;el.textContent=error==="indisponivel"?"Autenticação temporariamente indisponível. Tente novamente.":"Acesso restrito ao cargo Médico Administrativo. Clique para autenticar novamente.";}
+if(error){const el=document.getElementById("message");el.hidden=false;el.textContent=error==="indisponivel"?"Autenticação temporariamente indisponível. Tente novamente.":"Acesso restrito aos cargos AdministrativoHP e FarmáciaHP. Clique para autenticar novamente.";}
 </script>
 </body>
 </html>

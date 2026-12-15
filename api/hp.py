@@ -2,7 +2,7 @@
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
-import json,sys
+import json,sys,re
 
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
@@ -41,6 +41,24 @@ def validate_document_fields(key,values):
             raise ValueError("Preencha todos os campos obrigatórios do documento.")
     if key=="birth" and (values["tipo_parto"] not in ("Parto Normal","Parto Cesárea","Parto Fora do Hospital") or values["local_parto"] not in ("No Hospital","Em casa")):
         raise ValueError("Selecione um tipo e local de parto válidos.")
+
+def panel_html(source,access):
+    if access=="admin":return source
+    if access!="pharmacy":raise AuthError("Acesso não autorizado.",403)
+    # Omit the entire patient interface in the server response, including its actions.
+    source,n1=re.subn(r'<div class="summary-patient-action">.*?</div>',"",source,count=1,flags=re.S)
+    source,n2=re.subn(r'<div class="patient-overlay" id="patientOverlay".*?</section>\s*</div>',"",source,count=1,flags=re.S)
+    if n1!=1 or n2!=1:raise ValueError("Estrutura do painel inválida.")
+    return source
+
+def panel_script(source,access):
+    if access not in ("admin","pharmacy"):raise AuthError("Acesso não autorizado.",403)
+    if access=="pharmacy":
+        # Never send the restricted prices, catalog or document routines to FarmáciaHP.
+        source,count=re.subn(r'/\* HP_ADMIN_BEGIN \*/.*?/\* HP_ADMIN_END \*/',"",source,flags=re.S)
+        if count!=3 or "HP_ADMIN_BEGIN" in source or "HP_ADMIN_END" in source:
+            raise ValueError("Estrutura do catálogo inválida.")
+    return "const HP_ACCESS_LEVEL = "+json.dumps(access)+";\n"+source
 
 class handler(BaseHTTPRequestHandler):
     def route(self):
@@ -88,10 +106,13 @@ class handler(BaseHTTPRequestHandler):
                 cookies=callback(config,params,self.headers.get("Cookie",""))
                 return self.redir("/painel",cookies)
             if route in ("panel","script","style"):
-                self.current(config,recheck=(route=="panel"))
+                actor=self.current(config)
                 filenames={"panel":("index.html","text/html; charset=utf-8"),"script":("script.js","text/javascript; charset=utf-8"),"style":("style.css","text/css; charset=utf-8")}
                 filename,ctype=filenames[route]
-                return self.reply(200,(ROOT/filename).read_bytes(),ctype)
+                source=(ROOT/filename).read_text(encoding="utf-8")
+                if route=="panel":source=panel_html(source,actor["access"])
+                if route=="script":source=panel_script(source,actor["access"])
+                return self.reply(200,source,ctype)
             if route=="session":
                 return self.json(200,self.current(config))
             return self.json(404,{"message":"Rota não encontrada."})
@@ -113,6 +134,8 @@ class handler(BaseHTTPRequestHandler):
             actor=self.current(config)
             if route not in ("pdf","send","vaccination","pregnancy"):
                 return self.json(404,{"message":"Rota não encontrada."})
+            if actor["access"]!="admin":
+                return self.json(403,{"message":"Operação exclusiva do cargo AdministrativoHP."})
             n=int(self.headers.get("Content-Length","0"))
             if route=="send":
                 if not 0<n<=MAX_PDF_BYTES or self.headers.get("Content-Type","")!="application/pdf":

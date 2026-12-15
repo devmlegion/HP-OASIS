@@ -9,6 +9,7 @@ const data = [
     ["Relógio HP", 7500], ["Teste de Gravidez", 500],
     ["Balão Azul", 100000, "NÃO VENDER"], ["Balão Rosa", 100000, "NÃO VENDER"]
   ]},
+  /* HP_ADMIN_BEGIN */
   { category: "Exames Clínicos", icon: "microscope", access: "Apenas médicos", items: [
     ["Exame de Sangue", 5000], ["Exame de Urina", 5000], ["Teste Alérgico", 10000],
     ["Amniocentese", 15000], ["Toxoplasmose", 15000], ["Teste de DNA", 50000]
@@ -32,6 +33,7 @@ const data = [
     ["2ª Via Laudo Psicológico – Adoção", 60000],
     ["2ª Via Carteira de Vacinação", 40000]
   ]}
+  /* HP_ADMIN_END */
 ];
 
 const quantities = {};
@@ -227,7 +229,7 @@ function renderCatalog() {
 
 function updateSummary() {
   const items = allItems().filter(item => quantityOf(item.name) > 0);
-  updatePatientAction(items);
+  if (typeof updatePatientAction === "function") updatePatientAction(items);
 
   const list = document.getElementById("summaryList");
   if (!items.length) {
@@ -268,6 +270,7 @@ function updateSummaryTotals() {
 }
 
 
+/* HP_ADMIN_BEGIN */
 const patientOverlay = document.getElementById("patientOverlay");
 let activePatientDocument = null;
 let patientHistoryState = null;
@@ -631,6 +634,7 @@ async function generatePatientPDF() {
     if (emissionId === patientEmissionId) { button.disabled = false; button.textContent = priorText; }
   }
 }
+/* HP_ADMIN_END */
 function openSummary() {
   updateSummary();
   summaryOverlay.classList.add("visible");
@@ -739,9 +743,11 @@ window.addEventListener("resize", () => {
 });
 
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") { closePatientForm(); closeSummary(); }
+  if (event.key === "Escape") { if (typeof closePatientForm === "function") closePatientForm(); closeSummary(); }
 });
+/* HP_ADMIN_BEGIN */
 patientOverlay.addEventListener("click", event => { if (event.target === patientOverlay) closePatientForm(); });
+/* HP_ADMIN_END */
 
 try {
   applyTheme(localStorage.getItem("hospitalSulTheme") || "dark");
@@ -752,108 +758,50 @@ try {
 render();
 
 // Session authorization is checked on the server, not by the calculator.
-
 const HP_SESSION_CHECK_MS = 5 * 60 * 1000;
-
 let hpSessionTimer = null;
 let hpCheckingSession = false;
 let hpNextSessionCheck = 0;
 
 async function checkHpSession() {
-
-  if (
-    document.hidden ||
-    hpCheckingSession ||
-    Date.now() < hpNextSessionCheck
-  ) return;
-
+  if (document.hidden || hpCheckingSession || Date.now() < hpNextSessionCheck) return;
   hpCheckingSession = true;
   hpNextSessionCheck = Date.now() + HP_SESSION_CHECK_MS;
-
   try {
-
-    const response = await fetch(
-      "/api/auth/session",
-      { cache: "no-store" }
-    );
-
-    if (
-      response.status === 401 ||
-      response.status === 403
-    ) {
-      clearGeneratedPatientFiles();
+    const response = await fetch("/api/auth/session", {cache:"no-store"});
+    if (response.status === 401 || response.status === 403) {
+      if (typeof clearGeneratedPatientFiles === "function") clearGeneratedPatientFiles();
       window.location.replace("/?erro=acesso");
       return;
     }
-
     if (response.ok) {
-
       const data = await response.json();
-
-      if (hpSessionTimer) {
-        clearTimeout(hpSessionTimer);
+      if (typeof HP_ACCESS_LEVEL !== "undefined" && data.access !== HP_ACCESS_LEVEL) {
+        if (typeof clearGeneratedPatientFiles === "function") clearGeneratedPatientFiles();
+        window.location.replace("/painel");
+        return;
       }
-
-      const remaining = Math.max(
-        0,
-        data.expires * 1000 - Date.now()
-      );
-
-      hpSessionTimer = setTimeout(
-        () => window.location.replace("/?erro=acesso"),
-        remaining
-      );
-
-    } else if (
-      response.status === 503 ||
-      response.status === 429
-    ) {
-
-      const seconds = Number(
-        response.headers.get("Retry-After")
-      );
-
+      if (hpSessionTimer) clearTimeout(hpSessionTimer);
+      const remaining = Math.max(0, data.expires * 1000 - Date.now());
+      hpSessionTimer = setTimeout(() => window.location.replace("/?erro=acesso"), remaining);
+    } else if (response.status === 503 || response.status === 429) {
+      const seconds = Number(response.headers.get("Retry-After"));
       if (Number.isFinite(seconds) && seconds > 0) {
-        hpNextSessionCheck = Math.max(
-          hpNextSessionCheck,
-          Date.now() + seconds * 1000
-        );
+        hpNextSessionCheck = Math.max(hpNextSessionCheck, Date.now() + seconds * 1000);
       }
     }
-
-  } catch (_) {
-    // Operações protegidas continuam verificando o cargo.
-  } finally {
-    hpCheckingSession = false;
-  }
+  } catch (_) { /* Protected requests still check Discord membership. */ }
+  finally { hpCheckingSession = false; }
 }
-
 if (location.pathname === "/painel") {
-
   let started = true;
-
-  try {
-    started =
-      sessionStorage.getItem("hpSessionStarted") === "1";
-  } catch (_) {}
-
-  if (!started) {
-
-    location.replace("/");
-
-  } else {
-
+  try { started = sessionStorage.getItem("hpSessionStarted") === "1"; } catch (_) {}
+  if (!started) location.replace("/");
+  else {
     checkHpSession();
-
-    setInterval(
-      checkHpSession,
-      HP_SESSION_CHECK_MS
-    );
-
+    setInterval(checkHpSession, HP_SESSION_CHECK_MS);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) {
-        checkHpSession();
-      }
+      if (!document.hidden) checkHpSession();
     });
   }
 }
