@@ -7,7 +7,8 @@ import json,sys
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
 from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESSION_COOKIE,STATE_COOKIE
-from render_document import render_document
+from render_document import render_document,TZ
+from datetime import datetime
 from history_service import history_action
 from supabase_repository import RepositoryError
 from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES
@@ -127,8 +128,9 @@ class handler(BaseHTTPRequestHandler):
             if route=="pdf":
                 if not isinstance(payload.get("second",False),bool):raise ValueError("Segunda via inválida.")
                 validate_document_fields(payload.get("key"),payload.get("values"))
-                pdf=render_document(payload.get("key"),payload.get("values"),payload.get("second",False))
-                ticket=make_ticket(config,actor,payload.get("key"),payload.get("second",False),pdf)
+                issued=datetime.now(TZ)
+                pdf=render_document(payload.get("key"),payload.get("values"),payload.get("second",False),issued=issued)
+                ticket=make_ticket(config,actor,payload.get("key"),payload.get("second",False),pdf,payload.get("values"),issued)
                 return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
             return self.json(200,history_action(route,payload,actor))
         except AuthError as e:

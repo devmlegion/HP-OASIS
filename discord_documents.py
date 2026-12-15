@@ -1,21 +1,25 @@
 """Deliver the exact emitted PDF through a server-held Discord webhook."""
 from discord_auth import seal,unseal,AuthError
-import hashlib,hmac,json,os,re,secrets,time
+import hashlib,hmac,json,os,re,secrets,time,unicodedata
 from urllib.parse import urlsplit,urlunsplit,urlencode
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError,URLError
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+TZ=ZoneInfo("America/Sao_Paulo")
 
 MAX_PDF_BYTES=4_000_000
 DOCS={
- "adoption":("PSICOLOGIA","Laudo Psicologico - Adocao"),
- "weapons":("PSICOLOGIA","Laudo Psicologico - Porte de Armas"),
- "apprentice":("PSICOLOGIA","Laudo Psicologico - Jovem Aprendiz"),
+ "adoption":("PSICOLOGIA","Laudo Psicológico - Adoção"),
+ "weapons":("PSICOLOGIA","Laudo Psicológico - Porte de Armas"),
+ "apprentice":("PSICOLOGIA","Laudo Psicológico - Jovem Aprendiz"),
  "birth":("OBSTETRICIA","Laudo de Nascimento"),
  "pregnancyTest":("OBSTETRICIA","Teste de Gravidez"),
  "ultra3":("OBSTETRICIA","Ultrassom - 3 meses"),
  "ultra6":("OBSTETRICIA","Ultrassom - 6 meses"),
  "gestante":("OBSTETRICIA","Carteirinha da Gestante"),
- "vaccination":("PEDIATRIA","Carteira de Vacinacao")
+ "vaccination":("PEDIATRIA","Carteira de Vacinação")
 }
 SECOND={"adoption","apprentice","birth","vaccination"}
 
@@ -25,20 +29,57 @@ class DeliveryError(Exception):
 def route(key,second):
     if key not in DOCS or second and key not in SECOND:raise ValueError("Documento inválido.")
     specialty,title=DOCS[key]
-    return ("RH","2a Via - "+title) if second else (specialty,title)
+    return ("RH","2ª Via - "+title) if second else (specialty,title)
 
-def make_ticket(config,actor,key,second,pdf):
-    route(key,second)
+# The PDF form is the authoritative source for its patient and signature.
+def document_details(key,values,issued):
+    name_field,id_field={
+        "adoption":("nome_filho","id_filho"),
+        "birth":("nome_bebe","id_bebe"),
+        "vaccination":("nome_crianca","id_crianca"),
+    }.get(key,("nome","id"))
+    return {
+        "patient":str(values.get(name_field,"")).strip(),
+        "patient_id":str(values.get(id_field,"")).strip(),
+        "doctor":str(values.get("medico_nome","")).strip(),
+        "issued":issued.strftime("%d/%m/%Y às %H:%M"),
+    }
+
+def _plain_text(value):
+    # Avoid injecting markdown, extra lines and mentions into the webhook.
+    value=" ".join(str(value).split())
+    return "".join(chr(92)+c if c in (chr(92)+"`*_~|<>[]()") else c for c in value)
+
+def message_content(title,details,sent_at):
+    fields=("patient","patient_id","doctor")
+    if not isinstance(details,dict) or any(not isinstance(details.get(k),str) or not details[k].strip() for k in fields):
+        raise ValueError("Gere novamente o PDF para incluir os dados na mensagem.")
+    content=(f"**{title}**\n"
+             f"**Paciente:** {_plain_text(details['patient'])}\n"
+             f"**ID:** {_plain_text(details['patient_id'])}\n"
+             f"**Médico responsável:** {_plain_text(details['doctor'])}\n"
+             f"**Data e hora do envio:** {sent_at.astimezone(TZ).strftime('%d/%m/%Y às %H:%M')}")
+    if len(content)>1800:
+        raise ValueError("Dados muito longos para a mensagem do Discord.")
+    return content
+
+def make_ticket(config,actor,key,second,pdf,values,issued):
+    _,title=route(key,second)
     if not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:
         raise ValueError("Documento excede o limite de envio.")
-    return seal(config,{"purpose":"pdf_ticket","expires":actor["expires"],"discord_id":actor["discord_id"],"key":key,"second":second,"sha256":hashlib.sha256(pdf).hexdigest()})
+    details=document_details(key,values,issued)
+    message_content(title,details,issued)
+    ticket=seal(config,{"purpose":"pdf_ticket","expires":actor["expires"],"discord_id":actor["discord_id"],"key":key,"second":second,"sha256":hashlib.sha256(pdf).hexdigest(),"details":details})
+    if len(ticket)>4096:raise ValueError("Dados muito longos para o envio.")
+    return ticket
 
 def verify_ticket(config,actor,ticket,pdf):
     data=unseal(config,ticket,"pdf_ticket")
     if data.get("discord_id")!=actor["discord_id"] or not hmac.compare_digest(data.get("sha256",""),hashlib.sha256(pdf).hexdigest()):
         raise AuthError("O arquivo não corresponde ao documento emitido.",403)
     if len(pdf)>MAX_PDF_BYTES or not pdf.startswith(b"%PDF-"):raise ValueError("PDF inválido.")
-    return route(data["key"],data["second"])
+    channel,title=route(data["key"],data["second"])
+    return channel,title,data.get("details")
 
 def webhook_url(channel):
     value=os.environ.get("DISCORD_WEBHOOK_"+channel,"").strip()
@@ -48,11 +89,13 @@ def webhook_url(channel):
     return urlunsplit((p.scheme,p.netloc,p.path,"wait=true",""))
 
 def send_pdf(config,actor,ticket,pdf,opener=urlopen):
-    channel,title=verify_ticket(config,actor,ticket,pdf)
+    channel,title,details=verify_ticket(config,actor,ticket,pdf)
     url=webhook_url(channel)
     boundary="hp_"+secrets.token_hex(18)
-    filename=re.sub(r"[^A-Za-z0-9]+","-",title).strip("-").lower()+".pdf"
-    payload={"content":title+" — Hospital do Sul OASIS (RP)","allowed_mentions":{"parse":[]},"attachments":[{"id":0,"filename":filename}]}
+    ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
+    filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
+    content=message_content(title,details,datetime.now(TZ))
+    payload={"content":content,"allowed_mentions":{"parse":[]},"attachments":[{"id":0,"filename":filename}]}
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
         +json.dumps(payload,ensure_ascii=False).encode()+b"\r\n"
