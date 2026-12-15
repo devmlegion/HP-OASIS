@@ -8,6 +8,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from datetime import date
+from uuid import UUID
 
 class RepositoryError(Exception):
     pass
@@ -24,9 +25,10 @@ class SupabaseRepository:
         # Legacy service_role uses a JWT; the newer secret key uses apikey only.
         if not self.key.startswith("sb_secret_") and self.key.count(".")!=2: raise RepositoryError("Tipo de chave privada não reconhecido.")
 
-    def _request(self, resource, params=None, payload=None):
+    def _request(self, resource, params=None, payload=None, prefer=None):
         headers={"apikey":self.key,"Accept":"application/json"}
         if not self.key.startswith("sb_secret_"):headers["Authorization"]="Bearer "+self.key
+        if prefer:headers["Prefer"]=prefer
         data=None
         if payload is not None:
             data=json.dumps(payload,ensure_ascii=False).encode()
@@ -130,3 +132,41 @@ class SupabaseRepository:
             applied=self._date(values.get(f"gest_exame_data_{i}"))
             if applied:exams.append({"numero_exame":i+1,"data_realizacao":applied,"resultado":str(values.get(f"gest_exame_resultado_{i}","")),"expected_updated_at":values.get(f"gest_exame_rev_{i}") or None})
         return self._request("rpc/hp_salvar_gestacao",payload={"p_gestante":patient,"p_consultas":visits,"p_exames":exams,**self._doctor(identity)})
+
+
+    # Immutable emission snapshots, limited to the four reprintable document types.
+    @staticmethod
+    def _document_type(kind):
+        if kind not in ("adoption","birth","apprentice","vaccination"):
+            raise ValueError("Documento sem segunda via disponível.")
+        return kind
+
+    @staticmethod
+    def _eq_text(value):
+        # Quote PostgREST filter values, including literal punctuation and quotes.
+        return 'eq."'+value.replace(chr(92),chr(92)*2).replace('"',chr(92)+'"')+'"'
+
+    def save_emitted_document(self,record):
+        self._document_type(record["tipo_documento"])
+        self._id(record["id_paciente"])
+        rows=self._request("documentos_emitidos",{"select":"id"},payload=record,prefer="return=representation")
+        if not isinstance(rows,list) or len(rows)!=1 or not rows[0].get("id"):
+            raise RepositoryError("Não foi possível confirmar o registro da emissão original.")
+        return rows[0]["id"]
+
+    def search_emitted_documents(self,kind,patient_id,offset=0):
+        kind=self._document_type(kind);patient_id=self._id(patient_id)
+        if type(offset) is not int or not 0<=offset<=100000:raise ValueError("Página inválida.")
+        rows=self._request("documentos_emitidos",{"tipo_documento":"eq."+kind,"id_paciente":self._eq_text(patient_id),"select":"id,nome_paciente,medico_nome,emitido_em","order":"emitido_em.desc,id.desc","limit":51,"offset":offset})
+        return {"documents":rows[:50],"more":len(rows)>50}
+
+    def get_emitted_document(self,kind,patient_id,document_id):
+        kind=self._document_type(kind);patient_id=self._id(patient_id)
+        try:document_id=str(UUID(str(document_id)))
+        except (ValueError,TypeError,AttributeError):raise ValueError("Selecione um documento original válido.") from None
+        rows=self._request("documentos_emitidos",{"id":"eq."+document_id,"tipo_documento":"eq."+kind,"id_paciente":self._eq_text(patient_id),"select":"*","limit":1})
+        if not rows:return None
+        row=rows[0]
+        if row.get("id")!=document_id or row.get("tipo_documento")!=kind or row.get("id_paciente")!=patient_id:
+            raise RepositoryError("Registro original inconsistente.")
+        return row

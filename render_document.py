@@ -23,7 +23,7 @@ def display_date(value):
 def color(value):
     return tuple(((value >> n) & 255) / 255 for n in (16, 8, 0))
 
-def render_document(key, values, second=False, issued=None):
+def render_document(key, values, second=False, issued=None, reissued=None):
     if key not in MAPS or (second and key not in SECOND):
         raise ValueError("Documento ou segunda via não disponível.")
     if not isinstance(values, dict):
@@ -36,6 +36,8 @@ def render_document(key, values, second=False, issued=None):
     now = issued.astimezone(TZ) if issued else datetime.now(TZ)
     issued_text = now.strftime("%d/%m/%Y às %H:%M")
     values["issued"] = ("Emitido em " if key == "vaccination" else "") + issued_text
+    if second and reissued:
+        values["issued"] = "Emissão original: " + issued_text + "  |  2ª via: " + reissued.astimezone(TZ).strftime("%d/%m/%Y às %H:%M")
     values["validity"] = "Validade: 15 dias • Até " + (now + timedelta(days=15)).strftime("%d/%m/%Y às %H:%M")
     values["observacoes"] = values.get("observacoes","")[:50]
     for field in ("idade","idade_mae","idade_pai"):
@@ -87,7 +89,8 @@ def render_document(key, values, second=False, issued=None):
             if field=="resultado" or field.startswith("gest_exame_resultado_"):
                 if value in ("POSITIVO","NEGATIVO"):
                     rgb=0x16803d if value=="POSITIVO" else 0xb91c1c;style="boldItalic"
-            text(value,f["x"],f["y"],f["size"],f["maxWidth"],style,f["align"],rgb)
+            width=min(page.rect.width-70, f["maxWidth"]+150) if second and reissued and field=="issued" else f["maxWidth"]
+            text(value,f["x"],f["y"],f["size"],width,style,f["align"],rgb)
         if "paragraph" in m:
             accepted = values.get("parecer")
             options=("APTOS","INAPTOS") if key=="adoption" else ("APTO","INAPTO")

@@ -448,6 +448,75 @@ async function savePatientHistory(kind, values) {
   return await requestHistory(kind,{action:"save",values:submission});
 }
 
+// Second copies only search and reproduce an immutable original emission.
+function openSecondCopyFields() {
+  const form=document.getElementById("patientForm");
+  const submit=form.querySelector(".patient-submit-btn");
+  document.getElementById("patientFormSubtitle").textContent="Informe o ID do paciente para localizar o documento original. Os dados não podem ser alterados.";
+  document.getElementById("patientFields").innerHTML=patientFieldMarkup(["ID do paciente","id_paciente"])+
+    `<div class="patient-field"><button type="button" id="searchOriginalDocument" class="patient-cancel-btn">Buscar documento</button></div>
+     <div class="patient-field" style="grid-column:1/-1"><small id="originalDocumentStatus" role="status">Informe o ID para buscar.</small></div>
+     <div class="patient-field" id="originalDocumentChoices" style="grid-column:1/-1;display:none" hidden><label for="originalDocumentId">Documento original</label><select id="originalDocumentId" name="document_id" required disabled><option value="">Selecione</option></select><button type="button" id="moreOriginalDocuments" class="patient-cancel-btn" hidden>Buscar mais documentos</button></div>`;
+  form.reset();submit.textContent="Gerar 2ª Via";submit.disabled=true;
+  const input=form.elements.namedItem("id_paciente");
+  const select=form.elements.namedItem("document_id");
+  const search=document.getElementById("searchOriginalDocument");
+  input.addEventListener("input",()=>{
+    historyRequestId++;patientHistoryState=null;patientHistoryLoading=false;
+    clearGeneratedPatientFiles();submit.disabled=true;submit.textContent="Gerar 2ª Via";
+    search.disabled=false;select.disabled=true;select.replaceChildren(new Option("Selecione",""));
+    document.getElementById("originalDocumentChoices").hidden=true;document.getElementById("originalDocumentChoices").style.display="none";
+    document.getElementById("moreOriginalDocuments").hidden=true;
+    document.getElementById("originalDocumentStatus").textContent="Informe o ID para buscar.";
+  });
+  select.addEventListener("change",()=>{clearGeneratedPatientFiles();submit.disabled=!select.value;submit.textContent="Gerar 2ª Via";});
+  search.addEventListener("click",()=>loadOriginalDocuments());
+  document.getElementById("moreOriginalDocuments").addEventListener("click",()=>loadOriginalDocuments(true));
+  patientOverlay.classList.add("visible");patientOverlay.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");
+  input.focus();
+}
+
+async function loadOriginalDocuments(more=false) {
+  if (!activePatientDocument?.second || patientHistoryLoading) return;
+  const form=document.getElementById("patientForm");
+  const input=form.elements.namedItem("id_paciente");
+  const select=form.elements.namedItem("document_id");
+  const id=input.value.trim();
+  const status=document.getElementById("originalDocumentStatus");
+  if (!id) {status.textContent="Informe o ID do paciente.";input.focus();return;}
+  const previous=more && patientHistoryState?.id===id ? patientHistoryState.documents : [];
+  const requestId=++historyRequestId;
+  const key=activePatientDocument.key;
+  const submit=form.querySelector(".patient-submit-btn");
+  const search=document.getElementById("searchOriginalDocument");
+  const moreButton=document.getElementById("moreOriginalDocuments");
+  clearGeneratedPatientFiles();patientHistoryLoading=true;patientHistoryState=null;
+  submit.disabled=true;submit.textContent="Gerar 2ª Via";search.disabled=true;select.disabled=true;moreButton.hidden=true;
+  document.getElementById("originalDocumentChoices").hidden=true;document.getElementById("originalDocumentChoices").style.display="none";
+  select.replaceChildren(new Option("Selecione",""));status.textContent="Buscando documento original…";
+  try {
+    const response=await fetch("/api/documents/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key,second:true,action:"search",id_paciente:id,offset:previous.length})});
+    const result=await response.json().catch(()=>null);
+    if (!response.ok || !Array.isArray(result?.documents)) throw new Error(result?.message || "Não foi possível buscar o documento original.");
+    if (requestId!==historyRequestId || input.value.trim()!==id || activePatientDocument?.key!==key || !activePatientDocument?.second) return;
+    const documents=[...previous,...result.documents];
+    patientHistoryState={kind:"second",id,key,documents};
+    if (!documents.length) {status.textContent="Não existe registro deste documento para o ID informado.";return;}
+    for (const doc of documents) {
+      const date=new Date(doc.emitido_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"});
+      select.add(new Option(`${doc.nome_paciente} — ${date} — ${doc.medico_nome}`,doc.id));
+    }
+    if (documents.length===1) select.value=documents[0].id;
+    document.getElementById("originalDocumentChoices").hidden=false;document.getElementById("originalDocumentChoices").style.display="flex";
+    select.disabled=false;submit.disabled=!select.value;moreButton.hidden=!result.more;
+    status.textContent=documents.length===1?"Documento localizado. Você pode gerar a segunda via.":"Selecione o documento original pela data de emissão.";
+  } catch(error) {
+    if (requestId===historyRequestId) status.textContent=error.message;
+  } finally {
+    if (requestId===historyRequestId) {patientHistoryLoading=false;search.disabled=false;}
+  }
+}
+
 function openPatientForm(selected = null) {
   const candidates=getSelectedPatientDocuments();
   if (!selected && candidates.length>1) {
@@ -475,6 +544,8 @@ function openPatientForm(selected = null) {
   document.querySelector(".patient-submit-btn").hidden=false;
   patientHistoryState = null; patientHistoryLoading = false; historyRequestId++;
   document.getElementById("patientFormTitle").textContent = activePatientDocument.title + (activePatientDocument.second ? " — 2ª VIA" : "");
+  if (activePatientDocument.second) {openSecondCopyFields();return;}
+  document.querySelector(".patient-submit-btn").disabled=false;
   document.getElementById("patientFormSubtitle").textContent = activePatientDocument.kind === "vaccination" ? "Informe o ID para recuperar uma carteira existente ou cadastrar uma nova." : "Preencha os dados para gerar o documento em PDF.";
   let fields = activePatientDocument.fields.map(patientFieldMarkup).join("");
   if (activePatientDocument.extraFields) fields += activePatientDocument.extraFields.map(patientFieldMarkup).join("");
@@ -553,6 +624,9 @@ async function generatePatientPDF() {
   const emissionId = patientEmissionId;
   let values = Object.fromEntries(new FormData(form).entries());
   const definition = activePatientDocument;
+  if (definition.second && (patientHistoryState?.kind!=="second" || patientHistoryState.id!==values.id_paciente.trim() || patientHistoryState.key!==definition.key || !patientHistoryState.documents.some(doc=>doc.id===values.document_id))) {
+    alert("Busque e selecione o documento original antes de gerar a segunda via.");return;
+  }
   const button = form.querySelector(".patient-submit-btn");
   const priorText = button.textContent;
   const jobs = definition.key === "prenatal"
@@ -564,7 +638,7 @@ async function generatePatientPDF() {
   button.disabled = true; button.textContent = "Gerando PDF…";
   const prepared = [];
   try {
-    const historyKind = definition.key==="vaccination" ? "vaccination" :
+    const historyKind = definition.second ? null : definition.key==="vaccination" ? "vaccination" :
       (definition.key==="prenatal" && values.carteirinha_gestante==="Sim" ? "pregnancy" : null);
     if (historyKind) {
       button.textContent = "Salvando histórico…";
@@ -582,7 +656,7 @@ async function generatePatientPDF() {
       const response = await fetch("/api/documents/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: job.key, second: job.second, values })
+        body: JSON.stringify(job.second ? {key:job.key,second:true,id_paciente:values.id_paciente.trim(),document_id:values.document_id} : { key: job.key, second: false, values })
       });
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));

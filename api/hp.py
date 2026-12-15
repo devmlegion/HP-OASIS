@@ -7,11 +7,11 @@ import json,sys,re
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
 from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESSION_COOKIE,STATE_COOKIE
-from render_document import render_document,TZ,STYLES
+from render_document import render_document,TZ,STYLES,SECOND,MAPS
 from datetime import datetime
 from history_service import history_action
-from supabase_repository import RepositoryError
-from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES
+from supabase_repository import RepositoryError,SupabaseRepository
+from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details
 
 ROUTES={
     "/painel":"panel","/script.js":"script","/style.css":"style",
@@ -171,12 +171,54 @@ class handler(BaseHTTPRequestHandler):
             payload=json.loads(self.rfile.read(n))
             if not isinstance(payload,dict):raise ValueError("Dados inválidos.")
             if route=="pdf":
-                if not isinstance(payload.get("second",False),bool):raise ValueError("Segunda via inválida.")
-                validate_document_fields(payload.get("key"),payload.get("values"))
-                validate_signature_access(payload.get("values"),actor)
-                issued=datetime.now(TZ)
-                pdf=render_document(payload.get("key"),payload.get("values"),payload.get("second",False),issued=issued)
-                ticket=make_ticket(config,actor,payload.get("key"),payload.get("second",False),pdf,payload.get("values"),issued)
+                key=payload.get("key")
+                second=payload.get("second",False)
+                if not isinstance(second,bool):raise ValueError("Segunda via inválida.")
+                if not isinstance(key,str) or key not in REQUIRED_FIELDS:raise ValueError("Documento inválido.")
+                if second:
+                    if key not in SECOND:raise ValueError("Documento sem segunda via disponível.")
+                    # Reprints accept only the lookup identity, never editable document data.
+                    if payload.get("action")=="search":
+                        if set(payload)-{"key","second","action","id_paciente","offset"}:raise ValueError("Busca inválida.")
+                        repo=SupabaseRepository()
+                        return self.json(200,repo.search_emitted_documents(key,payload.get("id_paciente"),payload.get("offset",0)))
+                    if set(payload)-{"key","second","id_paciente","document_id"}:raise ValueError("A segunda via não permite editar os dados originais.")
+                    repo=SupabaseRepository()
+                    row=repo.get_emitted_document(key,payload.get("id_paciente"),payload.get("document_id"))
+                    if not row:return self.json(404,{"message":"Não existe registro deste documento para o ID informado."})
+                    values=dict(row["dados_originais"])
+                    values.update(medico_nome=row["medico_nome"],medico_fonte=row["fonte_assinatura"])
+                    issued=datetime.fromisoformat(row["emitido_em"].replace("Z","+00:00"))
+                    if issued.tzinfo is None:raise ValueError("Data original inválida.")
+                    issued=issued.astimezone(TZ)
+                    validate_document_fields(key,values)
+                    if document_details(key,values,issued)["patient_id"]!=row["id_paciente"]:raise ValueError("Registro original inconsistente.")
+                    # Original authorization is preserved, not re-selected by the current operator.
+                    pdf=render_document(key,values,True,issued=issued,reissued=datetime.now(TZ))
+                    ticket=make_ticket(config,actor,key,True,pdf,values,issued)
+                else:
+                    if set(payload)-{"key","second","values"}:raise ValueError("Emissão inválida.")
+                    values=payload.get("values")
+                    validate_document_fields(key,values)
+                    validate_signature_access(values,actor)
+                    issued=datetime.now(TZ)
+                    if key in SECOND:
+                        repo=SupabaseRepository()
+                        if key=="vaccination":
+                            # Read the saved vaccination history on the server; do not trust vaccine rows from the browser.
+                            saved=repo.vaccination(values["id_crianca"])
+                            if saved is None:raise ValueError("Busque e salve a carteira de vacinação antes de emitir.")
+                            values={**saved,"medico_nome":values["medico_nome"],"medico_fonte":values["medico_fonte"]}
+                            validate_document_fields(key,values)
+                        # Only fields used by the renderer are archived. No PDFs or unrelated form data.
+                        allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
+                        values={name:str(value or "").strip() for name,value in values.items() if name in allowed and isinstance(value,(str,int,float)) and not isinstance(value,bool)}
+                        validate_document_fields(key,values)
+                    pdf=render_document(key,values,False,issued=issued)
+                    ticket=make_ticket(config,actor,key,False,pdf,values,issued)
+                    if key in SECOND:
+                        details=document_details(key,values,issued)
+                        repo.save_emitted_document({"tipo_documento":key,"id_paciente":details["patient_id"],"nome_paciente":details["patient"],"dados_originais":values,"medico_nome":details["doctor"],"medico_discord_id":actor["discord_id"],"fonte_assinatura":values["medico_fonte"],"emitido_em":issued.isoformat()})
                 return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
             if payload.get("action")=="save":validate_signature_access(payload.get("values"),actor)
             return self.json(200,history_action(route,payload,actor))
