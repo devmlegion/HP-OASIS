@@ -7,7 +7,7 @@ import json,sys,re
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
 from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESSION_COOKIE,STATE_COOKIE
-from render_document import render_document,TZ
+from render_document import render_document,TZ,STYLES
 from datetime import datetime
 from history_service import history_action
 from supabase_repository import RepositoryError
@@ -51,14 +51,36 @@ def panel_html(source,access):
     if n1!=1 or n2!=1:raise ValueError("Estrutura do painel inválida.")
     return source
 
-def panel_script(source,access):
+def signature_options(actor):
+    options=["Manuscrita","Manuscrita forte","Cursiva"]
+    if actor.get("access")=="admin":
+        roles=actor.get("signature_roles",[])
+        if "director" in roles:options.append("Diretor")
+        if "directress" in roles:options.append("Diretora")
+    return options
+
+def validate_signature_access(values,actor):
+    if not isinstance(values,dict):raise ValueError("Dados inválidos.")
+    allowed=signature_options(actor)
+    for field,value in values.items():
+        if field=="medico_fonte" or re.fullmatch(r"vacina_fonte_\d+",field):
+            if value not in STYLES:raise ValueError("Escolha uma fonte válida para a assinatura.")
+            if value not in allowed:raise PermissionError("Fonte de assinatura não autorizada para seu cargo.")
+
+def panel_script(source,access,signature_roles=()):
     if access not in ("admin","pharmacy"):raise AuthError("Acesso não autorizado.",403)
     if access=="pharmacy":
         # Never send the restricted prices, catalog or document routines to FarmáciaHP.
+        source,item_count=re.subn(r'/\* HP_ADMIN_ITEMS_BEGIN \*/.*?/\* HP_ADMIN_ITEMS_END \*/',"",source,flags=re.S)
+        if item_count!=1:raise ValueError("Estrutura dos itens médicos inválida.")
         source,count=re.subn(r'/\* HP_ADMIN_BEGIN \*/.*?/\* HP_ADMIN_END \*/',"",source,flags=re.S)
         if count!=3 or "HP_ADMIN_BEGIN" in source or "HP_ADMIN_END" in source:
             raise ValueError("Estrutura do catálogo inválida.")
-    return "const HP_ACCESS_LEVEL = "+json.dumps(access)+";\n"+source
+    roles=list(signature_roles) if access=="admin" else []
+    header="const HP_ACCESS_LEVEL = "+json.dumps(access)+";\nconst HP_SIGNATURE_ROLES = "+json.dumps(roles)+";\n"
+    if access=="admin":
+        header+="const HP_SIGNATURE_OPTIONS = "+json.dumps(signature_options({"access":access,"signature_roles":roles}),ensure_ascii=False)+";\n"
+    return header+source
 
 class handler(BaseHTTPRequestHandler):
     def route(self):
@@ -111,7 +133,7 @@ class handler(BaseHTTPRequestHandler):
                 filename,ctype=filenames[route]
                 source=(ROOT/filename).read_text(encoding="utf-8")
                 if route=="panel":source=panel_html(source,actor["access"])
-                if route=="script":source=panel_script(source,actor["access"])
+                if route=="script":source=panel_script(source,actor["access"],actor["signature_roles"])
                 return self.reply(200,source,ctype)
             if route=="session":
                 return self.json(200,self.current(config))
@@ -151,13 +173,16 @@ class handler(BaseHTTPRequestHandler):
             if route=="pdf":
                 if not isinstance(payload.get("second",False),bool):raise ValueError("Segunda via inválida.")
                 validate_document_fields(payload.get("key"),payload.get("values"))
+                validate_signature_access(payload.get("values"),actor)
                 issued=datetime.now(TZ)
                 pdf=render_document(payload.get("key"),payload.get("values"),payload.get("second",False),issued=issued)
                 ticket=make_ticket(config,actor,payload.get("key"),payload.get("second",False),pdf,payload.get("values"),issued)
                 return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
+            if payload.get("action")=="save":validate_signature_access(payload.get("values"),actor)
             return self.json(200,history_action(route,payload,actor))
         except AuthError as e:
             return self.auth_failure(e)
+        except PermissionError as e:return self.json(403,{"message":str(e)})
         except RepositoryError as e:return self.json(409,{"message":str(e)})
         except DeliveryError as e:return self.json(502,{"message":str(e)})
         except (ValueError,TypeError,KeyError) as e:return self.json(400,{"message":str(e)})

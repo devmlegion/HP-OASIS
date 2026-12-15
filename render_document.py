@@ -10,7 +10,7 @@ from PIL import Image
 ASSETS = Path(__file__).resolve().parent / "assets" / "pdf"
 MAPS = json.loads((ASSETS / "fields.json").read_text(encoding="utf-8"))
 SECOND = {"adoption", "apprentice", "birth", "vaccination"}
-STYLES = {"Manuscrita": "manuscrita", "Manuscrita forte": "manuscrita_forte", "Cursiva": "cursiva"}
+STYLES = {"Manuscrita": "manuscrita", "Manuscrita forte": "manuscrita_forte", "Cursiva": "cursiva", "Diretor": "diretor", "Diretora": "diretora"}
 TZ = ZoneInfo("America/Sao_Paulo")
 
 def display_date(value):
@@ -52,7 +52,8 @@ def render_document(key, values, second=False, issued=None):
         font_objects={}
         def get_font(style):
             if style not in font_objects:
-                path=ASSETS/"fonts"/f"{style}.ttf"
+                filename={"diretor":"Daenerys.ttf","diretora":"Astone.otf"}.get(style,f"{style}.ttf")
+                path=ASSETS/"fonts"/filename
                 fn="hp"+style.replace("_","")
                 page.insert_font(fontname=fn,fontfile=str(path))
                 font_objects[style]=(fn,fitz.Font(fontfile=str(path)))
@@ -67,7 +68,7 @@ def render_document(key, values, second=False, issued=None):
             left=x-tw/2 if align=="center" else x
             if second and rgb not in (0x16803d,0xb91c1c):
                 g=round(.299*((rgb>>16)&255)+.587*((rgb>>8)&255)+.114*(rgb&255));rgb=g*0x010101
-            page.insert_text((left,y),v,fontname=fn,fontsize=size,color=color(rgb),fill=color(rgb),render_mode=2 if style=="cursiva" else 0,border_width=.012 if style=="cursiva" else .05,overlay=True)
+            page.insert_text((left,y),v,fontname=fn,fontsize=size,color=color(rgb),fill=color(rgb),render_mode=2 if style in ("cursiva","diretor") else 0,border_width=.012 if style in ("cursiva","diretor") else .05,overlay=True)
             return left+tw
         def stamp(name,cx,cy,width,angle=30):
             im=Image.open(ASSETS/"stamps"/f"{name}.png").convert("RGBA")
@@ -107,7 +108,14 @@ def render_document(key, values, second=False, issued=None):
         if sign.get("addLine"):
             page.draw_line((sign["x"]-sign["width"]/2,sign["y"]),(sign["x"]+sign["width"]/2,sign["y"]),color=color(0x193f5b),width=.65)
             text("MÉDICO/ENFERMEIRO RESPONSÁVEL",sign["x"],sign["y"]+10,8,sign["width"]+50,"regular","center",0x193f5b)
-        end=text(values["medico_nome"],sign["x"],sign["y"],sign["size"],sign["width"],STYLES[values["medico_fonte"]],"center",0)
+        signature_style=STYLES[values["medico_fonte"]]
+        signature_y=sign["y"]
+        signature_size=sign["size"]
+        if signature_style=="diretora":
+            # Astone has long decorative descenders; keep the signature above the role label.
+            signature_size*=.78
+            signature_y-=signature_size*.60
+        end=text(values["medico_nome"],sign["x"],signature_y,signature_size,sign["width"],signature_style,"center",0)
         stamp("hospital",min(end-1,sign["x"]+sign["width"]/2-5),sign["y"]-sign["stamp"]*.40,sign["stamp"])
         if second:
             positions={"adoption":(45,47,65),"apprentice":(45,47,65),"birth":(68,476,65),"vaccination":(58,525,76)}

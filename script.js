@@ -6,8 +6,11 @@ const data = [
     ["Sinkaulmy", 470], ["Analgésico", 585], ["Ritmoneury", 530], ["Antialérgico", 585]
   ]},
   { category: "Itens Médicos", icon: "clipboard", items: [
-    ["Relógio HP", 7500], ["Teste de Gravidez", 500],
-    ["Balão Azul", 100000, "NÃO VENDER"], ["Balão Rosa", 100000, "NÃO VENDER"]
+    ["Relógio HP", 7500],
+    /* HP_ADMIN_ITEMS_BEGIN */
+    ["Teste de Gravidez", 500],
+    ["Balão Azul", 1000, "NÃO VENDER"], ["Balão Rosa", 1000, "NÃO VENDER"]
+    /* HP_ADMIN_ITEMS_END */
   ]},
   /* HP_ADMIN_BEGIN */
   { category: "Exames Clínicos", icon: "microscope", access: "Apenas médicos", items: [
@@ -489,7 +492,7 @@ function openPatientForm(selected = null) {
   }
   if (activePatientDocument.kind === "prenatal") fields += pregnancyCardMarkup();
   fields += patientFieldMarkup(["Nome do profissional responsável","medico_nome"]);
-  fields += patientFieldMarkup(["Fonte da assinatura","medico_fonte","select",["Manuscrita","Manuscrita forte","Cursiva"]]);
+  fields += patientFieldMarkup(["Fonte da assinatura","medico_fonte","select",typeof HP_SIGNATURE_OPTIONS === "undefined" ? ["Manuscrita","Manuscrita forte","Cursiva"] : HP_SIGNATURE_OPTIONS]);
   const validity = activePatientDocument.validity ? `<div class="patient-validity">Validade: 15 dias após a emissão. Data e validade serão calculadas automaticamente.</div>` : "";
   document.getElementById("patientFields").innerHTML = fields + validity;
   document.querySelector(".patient-submit-btn").textContent = "Gerar PDF";
@@ -776,7 +779,7 @@ async function checkHpSession() {
     }
     if (response.ok) {
       const data = await response.json();
-      if (typeof HP_ACCESS_LEVEL !== "undefined" && data.access !== HP_ACCESS_LEVEL) {
+      if (typeof HP_ACCESS_LEVEL !== "undefined" && (data.access !== HP_ACCESS_LEVEL || JSON.stringify(data.signature_roles || []) !== JSON.stringify(HP_SIGNATURE_ROLES))) {
         if (typeof clearGeneratedPatientFiles === "function") clearGeneratedPatientFiles();
         window.location.replace("/painel");
         return;
