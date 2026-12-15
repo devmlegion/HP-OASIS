@@ -453,7 +453,7 @@ function openSecondCopyFields() {
   const form=document.getElementById("patientForm");
   const submit=form.querySelector(".patient-submit-btn");
   document.getElementById("patientFormSubtitle").textContent="Informe o ID do paciente para localizar o documento original. Os dados não podem ser alterados.";
-  document.getElementById("patientFields").innerHTML=patientFieldMarkup(["ID do paciente","id_paciente"])+
+  document.getElementById("patientFields").innerHTML=patientFieldMarkup(["","id_paciente"])+
     `<div class="patient-field"><button type="button" id="searchOriginalDocument" class="patient-cancel-btn">Buscar documento</button></div>
      <div class="patient-field" style="grid-column:1/-1"><small id="originalDocumentStatus" role="status">Informe o ID para buscar.</small></div>
      <div class="patient-field" id="originalDocumentChoices" style="grid-column:1/-1;display:none" hidden><label for="originalDocumentId">Documento original</label><select id="originalDocumentId" name="document_id" required disabled><option value="">Selecione</option></select><button type="button" id="moreOriginalDocuments" class="patient-cancel-btn" hidden>Buscar mais documentos</button></div>`;
