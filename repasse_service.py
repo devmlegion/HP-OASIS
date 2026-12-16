@@ -1,5 +1,7 @@
 """Server-only finance flows for HP-OASIS roleplay."""
 from decimal import Decimal, InvalidOperation
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from uuid import UUID
 import re
@@ -59,7 +61,7 @@ def sale_items(items,actor):
 
 def rpc(repo,name,payload=None):
     result=repo._request("rpc/hp_repasse_"+name,payload=payload or {})
-    if name in ("venda","deposito","decidir") and isinstance(result,list):
+    if name in ("venda","deposito","decidir","reapresentar") and isinstance(result,list):
         if len(result)!=1:raise RepositoryError("Não foi possível confirmar a operação.")
         result=result[0]
     return result
@@ -70,12 +72,55 @@ def page(payload):
     if type(n) is not int or not 0<=n<=10000000:raise ValueError("Página inválida.")
     return n
 
+def calendar_date(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",value):
+        raise ValueError("Data inválida.")
+    try:return date.fromisoformat(value)
+    except ValueError:raise ValueError("Data inválida.") from None
+
+def calendar_month(value, current):
+    d=calendar_date(value)
+    if d.day!=1 or d>current:raise ValueError("Mês inválido.")
+    return d.isoformat()
+
+def attach_origin(repo,row):
+    if not row.get("deposito_origem_id"):return row
+    rows=repo._request("depositos_repasse",{"id":"eq."+uuid(row["deposito_origem_id"]),"funcionario_discord_id":"eq."+row["funcionario_discord_id"],"select":"numero_comprovante","limit":1})
+    if not rows:raise RepositoryError("Comprovante de origem não encontrado.")
+    return {**row,"numero_comprovante_origem":rows[0]["numero_comprovante"]}
+
 def finance_action(payload,actor,repo=None):
     who=identity(actor); roles=direction(actor); repo=repo or SupabaseRepository()
     action=payload.get("action")
+    today=datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    current=today.replace(day=1)
     if action=="summary":
         fields(payload,"action")
-        return {"nome":who["p_nome"],"cargo":who["p_cargo"],"direcao":roles,"resumo":rpc(repo,"resumo",{"p_func":who["p_func"]})}
+        return {"nome":who["p_nome"],"cargo":who["p_cargo"],"direcao":roles,"hoje":today.isoformat(),"mes_atual":current.isoformat(),"resumo":rpc(repo,"resumo_atual",{"p_func":who["p_func"]})}
+    if action=="months":
+        fields(payload,"action")
+        return {"months":rpc(repo,"meses",{"p_func":who["p_func"]})}
+    if action=="month":
+        fields(payload,"action month")
+        month=calendar_month(payload.get("month"),current)
+        if month==current.isoformat():raise ValueError("O mês vigente ainda não foi encerrado.")
+        result=rpc(repo,"mes",{"p_func":who["p_func"],"p_mes":month})
+        if not result:raise ValueError("Fechamento não encontrado.")
+        return {"month":result}
+    if action=="days":
+        fields(payload,"action start end")
+        start,end=calendar_date(payload.get("start")),calendar_date(payload.get("end"))
+        if not current<=start<=end<=today:raise ValueError("Selecione um período do mês vigente.")
+        return rpc(repo,"dias",{"p_func":who["p_func"],"p_inicio":start.isoformat(),"p_fim":end.isoformat()})
+    if action=="day":
+        fields(payload,"action day offset")
+        day=calendar_date(payload.get("day"))
+        if not current<=day<=today:raise ValueError("Selecione uma data do mês vigente.")
+        return rpc(repo,"vendas_dia",{"p_func":who["p_func"],"p_dia":day.isoformat(),"p_offset":page(payload)})
+    if action=="ranking":
+        fields(payload,"action month")
+        if not roles:raise PermissionError("Operação exclusiva da direção.")
+        return rpc(repo,"ranking",{"p_mes":calendar_month(payload.get("month"),current)})
     if action=="sale":
         fields(payload,"action items operation")
         items,total=sale_items(payload.get("items"),actor)
@@ -84,19 +129,42 @@ def finance_action(payload,actor,repo=None):
         fields(payload,"action amount operation declared")
         if payload.get("declared") is not True:raise ValueError("Confirme que realizou o depósito.")
         return {"deposito":rpc(repo,"deposito",{**who,"p_esperado":str(amount(payload.get("amount"))),"p_chave":uuid(payload.get("operation"))})}
-    if action in ("sales","deposits","direction"):
+    if action=="represent":
+        fields(payload,"action id operation declared")
+        if payload.get("declared") is not True:raise ValueError("Confirme que o depósito original já foi realizado no banco.")
+        original=uuid(payload.get("id")); operation=uuid(payload.get("operation"))
+        try:
+            result=rpc(repo,"reapresentar",{**who,"p_origem":original,"p_chave":operation})
+        except RepositoryError:
+            raise RepositoryError("Não foi possível reapresentar. O saldo original pode já estar vinculado a outro depósito. Confira o histórico ou tente novamente.") from None
+        return {"deposito":result}
+    if action in ("deposits","direction"):
         fields(payload,"action offset status" if action=="direction" else "action offset")
         if action=="direction" and not roles:raise PermissionError("Operação exclusiva da direção.")
-        table="vendas_repasse" if action=="sales" else "depositos_repasse"
-        order="registrado_em" if action=="sales" else "solicitado_em"
+        table="depositos_repasse"
+        order="solicitado_em"
         params={"select":"*","order":order+".desc,id.desc","limit":51,"offset":page(payload)}
         if action!="direction":params["funcionario_discord_id"]="eq."+who["p_func"]
         else:
             status=payload.get("status","pendente")
-            if status not in ("pendente","confirmado","recusado","todos"):raise ValueError("Filtro inválido.")
+            if status not in ("pendente","confirmado","recusado","devolvido","todos"):raise ValueError("Filtro inválido.")
             if status!="todos":params["status"]="eq."+status
         rows=repo._request(table,params)
         result={"rows":rows[:50],"more":len(rows)>50}
+        visible=result["rows"]
+        returned=[uuid(r["id"]) for r in visible if r.get("status")=="devolvido"]
+        if returned and action=="deposits":
+            children=repo._request("depositos_repasse",{"deposito_origem_id":"in.("+",".join(returned)+")","funcionario_discord_id":"eq."+who["p_func"],"select":"deposito_origem_id"})
+            represented={r["deposito_origem_id"] for r in children}
+            for r in visible:
+                if r.get("status")=="devolvido":r["reapresentado"]=r["id"] in represented
+        origins=sorted({uuid(r["deposito_origem_id"]) for r in visible if r.get("deposito_origem_id")})
+        if origins:
+            refs=repo._request("depositos_repasse",{"id":"in.("+",".join(origins)+")","select":"id,funcionario_discord_id,numero_comprovante"})
+            lookup={(r["id"],r["funcionario_discord_id"]):r["numero_comprovante"] for r in refs}
+            for r in visible:
+                if r.get("deposito_origem_id"):
+                    r["numero_comprovante_origem"]=lookup.get((r["deposito_origem_id"],r["funcionario_discord_id"]))
         if action=="direction":result["totals"]=rpc(repo,"pendentes")
         return result
     if action in ("receipt","discord"):
@@ -111,7 +179,7 @@ def finance_action(payload,actor,repo=None):
         from repasse_pdf import render_receipt
         confirmed=payload.get("confirmed",False)
         if type(confirmed) is not bool:raise ValueError("Comprovante inválido.")
-        return render_receipt(rows[0],confirmed)
+        return render_receipt(attach_origin(repo,rows[0]),confirmed)
     if action=="decide":
         fields(payload,"action id role status reason")
         role=payload.get("role")

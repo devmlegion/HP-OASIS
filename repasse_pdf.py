@@ -39,7 +39,9 @@ def render_receipt(row,confirmed=False):
         def line(x,y,x2,y2,c=GOLD,w=1):page.draw_line((x*S,y*S),(x2*S,y2*S),color=rgb(c),width=w*S)
         def rect(x,y,x2,y2,c):page.draw_rect(fitz.Rect(x*S,y*S,x2*S,y2*S),color=None,fill=rgb(c))
         def picture(name,box,angle=0):
-            im=Image.open(ASSETS/"finance"/name).convert("RGBA")
+            path=ASSETS/"finance"/name
+            if not path.exists():path=path.with_suffix(".webp")
+            im=Image.open(path).convert("RGBA")
             im=im.crop(im.getbbox())
             if angle:im=im.rotate(angle,Image.Resampling.BICUBIC,expand=True)
             b=BytesIO();im.save(b,format="PNG")
@@ -63,6 +65,8 @@ def render_receipt(row,confirmed=False):
         text(row["funcionario_nome"],43,184,13,BLUE,"bold")
         text("Cargo: "+row["funcionario_cargo"],43,201,10,GRAY)
         text("Registro: "+date(row["solicitado_em"]),43,218,10,GRAY)
+        if row.get("numero_comprovante_origem") is not None:
+            text(f"Reapresentação de: HPOASIS-REP-{int(row['numero_comprovante_origem']):06d}",43,228,8,GRAY)
         line(42,231,278,231,0xdbe3eb)
         text("Valor comercializado",43,251);text(money(row["valor_comercializado"]),277,251,11,BLUE,"bold","right",118)
         text("Percentual de repasse",43,273);text("30%",277,273,11,BLUE,"bold","right")

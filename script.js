@@ -899,11 +899,12 @@ if (location.pathname === "/painel") {
   const body=overlay.querySelector(".finance-body"), tabs=overlay.querySelector(".finance-tabs"),status=overlay.querySelector(".finance-status");
   const name=overlay.querySelector("#finance-name");
   let state=null,tab="summary",busy=false,revision=0,pendingSale=null,pendingDeposit=null,offset=0;
+  const pendingRepresentations=new Map();
   const fmt=v=>money(v||0), esc=escapeHTML;
   const date=v=>new Date(v).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"});
   const ref=r=>"HPOASIS-REP-"+String(r.numero_comprovante).padStart(6,"0");
-  const label=s=>({pendente:"Aguardando confirmação",confirmado:"Confirmado",recusado:"Recusado"}[s]||s);
-  const color=s=>({pendente:"finance-gold",confirmado:"finance-green",recusado:"finance-red"}[s]||"");
+  const label=s=>({pendente:"Aguardando confirmação",confirmado:"Confirmado",recusado:"Recusado",devolvido:"Devolvido automaticamente"}[s]||s);
+  const color=s=>({pendente:"finance-gold",confirmado:"finance-green",recusado:"finance-red",devolvido:"finance-gold"}[s]||"");
   function toast(msg){document.querySelector(".finance-toast")?.remove(); const el=document.createElement("div");el.className="finance-toast";el.setAttribute("role","status");el.textContent=msg;document.body.append(el);setTimeout(()=>el.remove(),6500);}
   async function request(payload,pdf=false){
     const r=await fetch("/api/repasse",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
@@ -914,24 +915,93 @@ if (location.pathname === "/painel") {
   function action(title,act,extra="",cls=""){return '<button type="button" class="finance-button '+cls+'" data-faction="'+act+'" '+extra+'>'+esc(title)+'</button>';}
   const close=()=>{if(busy)return;revision++;overlay.hidden=true;button.focus();};
   let directionRoles=[],directionFilter="pendente";
-  function renderTabs(){tabs.innerHTML=[["summary","Resumo"],["sales","Vendas"],["deposits","Depósitos"],...(directionRoles.length?[["direction","Prestações de contas"]]:[])].map(([v,l])=>action(l,"tab",'data-tab="'+v+'"',tab===v?"active":"")).join("");}
+  function renderTabs(){tabs.innerHTML=[["summary","Resumo"],["sales","Vendas"],["deposits","Depósitos"],...(directionRoles.length?[["direction","Prestações de contas"],["ranking","Desempenho"]]:[])].map(([v,l])=>action(l,"tab",'data-tab="'+v+'"',tab===v?"active":"")).join("");}
+  const dayLabel=d=>new Date(d+"T12:00:00Z").toLocaleDateString("pt-BR",{timeZone:"UTC",day:"2-digit",month:"long",year:"numeric"});
+  const monthLabel=d=>{const s=new Date(d+"T12:00:00Z").toLocaleDateString("pt-BR",{timeZone:"UTC",month:"long",year:"numeric"});return s[0].toUpperCase()+s.slice(1);};
+  const shiftDay=(d,n)=>{const x=new Date(d+"T12:00:00Z");x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);};
+  let salesFilter="month",salesCustomStart="",salesCustomEnd="",rankingMonth="",salesMonth="";
+  let expandedDays=new Map();
+  function period(){
+    const first=state.mes_atual,today=state.hoje;
+    const monday=shiftDay(today,-((new Date(today+"T12:00:00Z").getUTCDay()+6)%7));
+    let start=first,end=today;
+    if(salesFilter==="today")start=today;
+    if(salesFilter==="week")start=monday;
+    if(salesFilter==="previous"){start=shiftDay(monday,-7);end=shiftDay(monday,-1);}
+    if(salesFilter==="custom"){start=salesCustomStart||first;end=salesCustomEnd||today;}
+    return {start:start<first?first:start,end:end>today?today:end};
+  }
+  function saleCard(r){
+    return '<div class="finance-card finance-sale"><div class="finance-muted">'+esc(date(r.registrado_em))+'</div><strong>'+fmt(r.valor_venda)+'</strong><div class="finance-row"><span>Repasse (30%)</span><span>'+fmt(r.valor_repasse)+'</span></div><div class="finance-muted">'+(r.itens||[]).map(i=>esc(i.quantidade+" × "+i.nome)).join(" · ")+'</div></div>';
+  }
+  async function renderSales(turn){
+    const months=await request({action:"months"});
+    if(turn!==revision)return;
+    const old=(months.months||[]).filter(m=>m.encerrado);
+    if(salesMonth&&salesMonth!==state.mes_atual){
+      const result=await request({action:"month",month:salesMonth});
+      if(turn!==revision)return;
+      const r=result.month;
+      body.innerHTML=action("Voltar às vendas","sales-current")+'<div class="finance-month-heading"><h3>'+esc(monthLabel(salesMonth))+'</h3><div class="finance-muted">Prestação de contas mensal</div><b class="finance-green">Encerrado</b></div><div class="finance-grid">'+
+        card("Vendas realizadas",r.vendas_realizadas)+card("Total comercializado",fmt(r.total_comercializado))+card("Seu Lucro (70%)",fmt(r.lucro_funcionario),"finance-green")+card("Seu Repasse (30%)",fmt(r.repasse_total))+card("Seus Depósitos confirmados",fmt(r.depositos_confirmados),"finance-green")+card("Seus repasses que retornaram",fmt(r.repasses_retornados),"finance-gold")+'</div>'+
+        card("Saldo a regularizar no fechamento",fmt(r.saldo_a_regularizar))+card("Repasses retornados regularizados",fmt(r.retornados_regularizados),"finance-green")+card("Saldo pendente atual deste mês",fmt(r.saldo_pendente_atual),"finance-gold");
+      return;
+    }
+    salesMonth="";
+    const {start,end}=period();
+    let html='<div class="finance-month-heading"><h3>'+esc(monthLabel(state.mes_atual))+'</h3><div class="finance-muted">Vendas do mês vigente</div></div><label for="finance-sales-filter">Período</label><select id="finance-sales-filter">'+[["month","Mês atual"],["today","Hoje"],["week","Semana atual"],["previous","Semana anterior"],["custom","Personalizado"]].map(([v,l])=>'<option value="'+v+'" '+(salesFilter===v?'selected':'')+'>'+l+'</option>').join("")+'</select>';
+    if(salesFilter==="custom")html+='<div class="finance-grid finance-date-filter"><label>De<input id="finance-start" type="date" min="'+esc(state.mes_atual)+'" max="'+esc(state.hoje)+'" value="'+esc(start)+'"></label><label>Até<input id="finance-end" type="date" min="'+esc(state.mes_atual)+'" max="'+esc(state.hoje)+'" value="'+esc(end)+'"></label></div>'+action("Aplicar filtro","apply-filter");
+    if(start<=end){
+      const r=await request({action:"days",start,end});if(turn!==revision)return;
+      html+='<div class="finance-grid finance-period-total">'+card("Vendas no período",r.total_vendas)+card("Total comercializado",fmt(r.total_comercializado))+card("Repasse (30%)",fmt(r.total_repasse))+card("Lucro (70%)",fmt(r.total_lucro),"finance-green")+'</div>';
+      html+=(r.dias||[]).map(d=>'<details class="finance-day" data-day="'+esc(d.dia)+'"><summary><div><b>'+esc(dayLabel(d.dia))+'</b><span class="finance-muted">'+esc(d.vendas_realizadas)+' venda(s)</span></div><div class="finance-day-total"><strong>'+fmt(d.comercializado)+'</strong><span class="finance-muted">Repasse: '+fmt(d.repasse)+'</span></div></summary><div class="finance-day-body"><div class="finance-day-items"></div><div class="finance-day-pagination"></div>'+(Number(d.vendas_detalhadas)<Number(d.vendas_realizadas)?'<p class="finance-muted">Parte dos detalhes foi consolidada; os valores permanecem contabilizados.</p>':'')+'</div></details>').join("")||'<p class="finance-muted">Nenhuma venda encontrada neste período.</p>';
+    }else html+='<p class="finance-muted">Não há datas deste período dentro do mês vigente.</p>';
+    if(old.length)html+='<h3 class="finance-history-title">Meses encerrados</h3>'+old.map(m=>'<button type="button" class="finance-history-month finance-card" data-faction="sales-month" data-month="'+esc(m.mes)+'"><b>'+esc(monthLabel(m.mes))+'</b><span class="finance-muted">Resumo financeiro mensal</span></button>').join("");
+    expandedDays=new Map();body.innerHTML=html;
+    body.querySelectorAll(".finance-day").forEach(el=>el.addEventListener("toggle",()=>{if(el.open&&!expandedDays.has(el.dataset.day))loadDay(el);}));
+  }
+  async function loadDay(el){
+    const key=el.dataset.day,turn=revision;
+    const items=el.querySelector(".finance-day-items"),pagination=el.querySelector(".finance-day-pagination");
+    const record=expandedDays.get(key)||{next:0,loading:false,done:false};
+    if(record.loading||record.done)return;
+    expandedDays.set(key,record);record.loading=true;
+    pagination.textContent="Carregando…";
+    try{
+      const r=await request({action:"day",day:key,offset:record.next});
+      if(turn!==revision||!el.isConnected)return;
+      items.insertAdjacentHTML("beforeend",(r.vendas||[]).map(saleCard).join(""));
+      record.next=r.proximo_offset;record.done=!r.mais;
+      pagination.innerHTML=r.mais?action("Carregar mais","day-more"):"";
+      if(!items.childElementCount&&!r.mais)pagination.textContent="Nenhum detalhe individual disponível.";
+    }catch(e){if(turn===revision)pagination.innerHTML='<p class="finance-muted">'+esc(e.message)+'</p>'+action("Tentar novamente","day-more");}
+    finally{record.loading=false;}
+  }
+  async function renderRanking(turn){
+    const month=rankingMonth&&rankingMonth<=state.mes_atual?rankingMonth:state.mes_atual;
+    rankingMonth=month;
+    const r=await request({action:"ranking",month});if(turn!==revision)return;
+    body.innerHTML='<h3>Desempenho dos funcionários</h3><label for="finance-ranking-month">Mês de referência</label><input type="month" id="finance-ranking-month" value="'+esc(month.slice(0,7))+'" max="'+esc(state.mes_atual.slice(0,7))+'"><div class="finance-grid finance-period-total">'+card("Total comercializado",fmt(r.total_comercializado))+card("Funcionários com vendas",r.total_funcionarios)+'</div>'+
+      (r.ranking||[]).map((v,i)=>'<div class="finance-card finance-rank"><span class="finance-rank-position">'+(["🥇","🥈","🥉"][i]||esc(v.posicao_geral)+"º")+'</span><div><b>'+esc(v.funcionario_nome)+'</b> <span class="finance-muted">('+esc(v.funcionario_cargo)+')</span><div class="finance-muted">'+esc(v.vendas_realizadas)+' vendas</div></div><strong>'+fmt(v.total_comercializado)+'</strong></div>').join("")+((r.ranking||[]).length?"":'<p class="finance-muted">Nenhum funcionário com vendas neste mês.</p>');
+  }
   async function render(next="summary",page=0){
     const turn=++revision;tab=next;offset=page;body.textContent="Carregando…";status.textContent="";
     try{
       state=await request({action:"summary"});
       if(turn!==revision)return;
       name.textContent=state.nome;directionRoles=state.direcao||[];renderTabs();
+      if(tab==="sales"){await renderSales(turn);return;}
+      if(tab==="ranking"){await renderRanking(turn);return;}
       if(tab==="summary"){
         const r=state.resumo;
-        body.innerHTML='<div class="finance-grid">'+card("Total comercializado",fmt(r.comercializado))+card("Lucro do funcionário",fmt(r.lucro),"finance-green")+card("Repasse total (30%)",fmt(r.repasse))+card("Vendas registradas",r.vendas)+'</div>'+card("Disponível para depositar",fmt(r.disponivel),"finance-gold")+card("Aguardando confirmação",fmt(r.pendente),"finance-gold")+card("Depósitos confirmados",fmt(r.confirmado),"finance-green")+action("Registrar depósito","prepare-deposit",Number(r.disponivel)>0?"":"disabled","primary");
+        body.innerHTML='<div class="finance-month-heading"><h3>'+esc(monthLabel(state.mes_atual))+'</h3></div><div class="finance-grid">'+card("Total comercializado",fmt(r.comercializado))+card("Lucro do funcionário",fmt(r.lucro),"finance-green")+card("Repasse total (30%)",fmt(r.repasse))+card("Vendas registradas",r.vendas)+'</div>'+card("Disponível deste mês",fmt(r.disponivel_mes),"finance-gold")+card("Saldo anterior disponível",fmt(r.disponivel_anterior),"finance-gold")+card("Disponível para depositar",fmt(r.disponivel),"finance-gold")+card("Aguardando confirmação",fmt(r.pendente),"finance-gold")+card("Repasse deste mês confirmado",fmt(r.confirmado),"finance-green")+action("Registrar depósito","prepare-deposit",Number(r.disponivel)>0?"":"disabled","primary");
         return;
       }
       const result=await request({action:tab,offset:page,...(tab==="direction"?{status:directionFilter}:{})});if(turn!==revision)return;
-      let html=tab==="direction"&&result.totals?'<div class="finance-grid">'+card("Depósitos pendentes",result.totals.quantidade)+card("Total aguardando",fmt(result.totals.valor),"finance-gold")+'</div><label for="finance-direction-filter">Filtrar situação</label><select id="finance-direction-filter">'+["pendente","confirmado","recusado","todos"].map(v=>'<option value="'+v+'" '+(v===directionFilter?'selected':'')+'>'+(v==="todos"?"Todos":label(v))+'</option>').join('')+'</select>':"";
+      let html=tab==="direction"&&result.totals?'<div class="finance-grid">'+card("Depósitos pendentes",result.totals.quantidade)+card("Total aguardando",fmt(result.totals.valor),"finance-gold")+'</div><label for="finance-direction-filter">Filtrar situação</label><select id="finance-direction-filter">'+["pendente","confirmado","recusado","devolvido","todos"].map(v=>'<option value="'+v+'" '+(v===directionFilter?'selected':'')+'>'+(v==="todos"?"Todos":label(v))+'</option>').join('')+'</select>':"";
       html+=result.rows.map(r=>{
-        if(tab==="sales")return '<div class="finance-card"><div class="finance-muted">'+esc(date(r.registrado_em))+'</div><strong>'+fmt(r.valor_venda)+'</strong><div class="finance-row"><span>Repasse (30%)</span><span>'+fmt(r.valor_repasse)+'</span></div><div class="finance-muted">'+(r.itens||[]).map(i=>esc(i.quantidade+" × "+i.nome)).join(" · ")+'</div></div>';
         const id=esc(r.id);
-        return '<div class="finance-card"><b>'+esc(ref(r))+'</b><div class="finance-muted">'+esc(r.funcionario_nome)+' · '+esc(date(r.solicitado_em))+'</div><div class="'+color(r.status)+'">'+label(r.status)+'</div><strong>'+fmt(r.valor_deposito)+'</strong>'+(r.motivo_recusa?'<p>'+esc(r.motivo_recusa)+'</p>':'')+'<div class="finance-actions">'+action("Comprovante PDF","pdf",'data-id="'+id+'"')+(r.status==="confirmado"?action("PDF confirmado","pdf-confirmed",'data-id="'+id+'"'):"")+(r.discord_publicado_status!==r.status?action("Atualizar Discord","discord",'data-id="'+id+'"'):"")+(tab==="direction"&&r.status==="pendente"?action("Recusar","prepare-reject",'data-id="'+id+'"')+action("Confirmar","prepare-confirm",'data-id="'+id+'"',"primary"):"")+'</div></div>';
+        return '<div class="finance-card"><b>'+esc(ref(r))+'</b><div class="finance-muted">'+esc(r.funcionario_nome)+' · '+esc(date(r.solicitado_em))+'</div><div class="'+color(r.status)+'">'+label(r.status)+'</div><strong>'+fmt(r.valor_deposito)+'</strong>'+(r.numero_comprovante_origem!=null?'<p class="finance-muted">Reapresentação de: '+esc(ref({numero_comprovante:r.numero_comprovante_origem}))+'</p>':'')+(r.motivo_recusa?'<p>'+esc(r.motivo_recusa)+'</p>':'')+(r.status==="devolvido"?'<p class="finance-muted">Encerramento mensal · saldo liberado para regularização'+(r.devolvido_em?' · '+esc(date(r.devolvido_em)):'')+'</p>':'')+'<div class="finance-actions">'+action("Comprovante PDF","pdf",'data-id="'+id+'"')+(r.status==="confirmado"?action("PDF confirmado","pdf-confirmed",'data-id="'+id+'"'):"")+(r.discord_publicado_status!==r.status?action("Atualizar Discord","discord",'data-id="'+id+'"'):"")+(tab==="deposits"&&r.status==="devolvido"&&!r.reapresentado?action("Reapresentar depósito","prepare-represent",'data-id="'+id+'" data-amount="'+esc(r.valor_deposito)+'" data-ref="'+esc(ref(r))+'"',"primary"):"")+(tab==="direction"&&r.status==="pendente"?action("Recusar","prepare-reject",'data-id="'+id+'"')+action("Confirmar","prepare-confirm",'data-id="'+id+'"',"primary"):"")+'</div></div>';
       }).join("");
       body.innerHTML=html+(result.rows.length?"":"Nenhum registro encontrado.")+'<div class="finance-actions">'+(page?action("Página anterior","previous"):"")+(result.more?action("Mais registros","next"):"")+'</div>';
     }catch(e){if(turn===revision){body.textContent="";status.textContent=e.message;}}
@@ -950,16 +1020,33 @@ if (location.pathname === "/painel") {
     finally{financeSaleBusy=false;button.disabled=false;}
   }
   button.addEventListener("click",registerSale);
-  overlay.addEventListener("change",e=>{if(e.target.id==="finance-direction-filter"&&!busy){directionFilter=e.target.value;render("direction");}});
+  overlay.addEventListener("change",e=>{
+    if(busy)return;
+    if(e.target.id==="finance-direction-filter"){directionFilter=e.target.value;render("direction");}
+    if(e.target.id==="finance-sales-filter"){salesFilter=e.target.value;render("sales");}
+    if(e.target.id==="finance-ranking-month"&&e.target.value){rankingMonth=e.target.value+"-01";render("ranking");}
+  });
   overlay.addEventListener("click",async e=>{
     if(e.target===overlay){close();return;}
     const b=e.target.closest("[data-faction]");if(!b||busy)return;
     const a=b.dataset.faction;
     if(a==="close"){close();return;}
-    if(a==="tab"){await render(b.dataset.tab);return;}
+    if(a==="tab"){if(b.dataset.tab==="sales")salesMonth="";await render(b.dataset.tab);return;}
+    if(a==="sales-month"){salesMonth=b.dataset.month;await render("sales");return;}
+    if(a==="sales-current"){salesMonth="";await render("sales");return;}
+    if(a==="day-more"){await loadDay(b.closest(".finance-day"));return;}
+    if(a==="apply-filter"){
+      const start=body.querySelector("#finance-start"),end=body.querySelector("#finance-end");
+      if(!start.value||!end.value||!start.checkValidity()||!end.checkValidity()||start.value>end.value){status.textContent="Informe um intervalo válido dentro do mês vigente.";return;}
+      salesCustomStart=start.value;salesCustomEnd=end.value;await render("sales");return;
+    }
     if(a==="previous"||a==="next"){await render(tab,Math.max(0,offset+(a==="next"?50:-50)));return;}
     if(a==="prepare-deposit"){
-      body.innerHTML=card("Valor disponível para repasse",fmt(state.resumo.disponivel),"finance-green")+'<label><input id="finance-declare" type="checkbox"> Declaro que realizei o depósito no banco do Hospital do Sul.</label><div class="finance-actions">'+action("Cancelar","back")+action("Registrar depósito","deposit",'',"primary")+'</div>';return;
+      body.innerHTML=card("Valor disponível para repasse",fmt(state.resumo.disponivel),"finance-green")+(Number(state.resumo.disponivel_anterior)>0?'<p class="finance-muted">Inclui saldo de meses anteriores. Confira os depósitos já feitos no banco antes de declarar um novo repasse; não pague duas vezes.</p>':'')+'<label><input id="finance-declare" type="checkbox"> Declaro que realizei o depósito no banco do Hospital do Sul.</label><div class="finance-actions">'+action("Cancelar","back")+action("Registrar depósito","deposit",'',"primary")+'</div>';return;
+    }
+    if(a==="prepare-represent"){
+      const id=b.dataset.id;
+      body.innerHTML='<h3>Reapresentar depósito</h3><p class="finance-muted">Comprovante original: '+esc(b.dataset.ref)+'</p>'+card("Valor original",fmt(b.dataset.amount),"finance-gold")+'<p>Não faça um novo pagamento caso já tenha depositado este valor.</p><label><input id="finance-represent-declare" type="checkbox"> Confirmo que este valor já foi depositado no banco do Hospital do Sul e estou reapresentando o pagamento original.</label><div class="finance-actions">'+action("Cancelar","back")+action("Reapresentar depósito","represent",'data-id="'+esc(id)+'"',"primary")+'</div>';return;
     }
     if(a==="prepare-confirm"||a==="prepare-reject"){
       const reject=a==="prepare-reject";
@@ -974,6 +1061,15 @@ if (location.pathname === "/painel") {
         if(!pendingDeposit||String(pendingDeposit.amount)!==String(amount))pendingDeposit={amount,key:crypto.randomUUID()};
         const result=await request({action:"deposit",amount,operation:pendingDeposit.key,declared:true});
         pendingDeposit=null;let msg="Depósito registrado. Aguardando confirmação.";
+        try{await request({action:"discord",id:result.deposito.id});}catch(_){msg+=" Discord pendente; confira o histórico.";}
+        await render("deposits");toast(msg);
+      }else if(a==="represent"){
+        if(!body.querySelector("#finance-represent-declare")?.checked)throw new Error("Confirme que o depósito original já foi realizado.");
+        const id=b.dataset.id;
+        if(!pendingRepresentations.has(id))pendingRepresentations.set(id,crypto.randomUUID());
+        const result=await request({action:"represent",id,operation:pendingRepresentations.get(id),declared:true});
+        pendingRepresentations.delete(id);
+        let msg="Depósito reapresentado. Aguardando confirmação.";
         try{await request({action:"discord",id:result.deposito.id});}catch(_){msg+=" Discord pendente; confira o histórico.";}
         await render("deposits");toast(msg);
       }else if(a==="decide"){

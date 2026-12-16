@@ -1747,18 +1747,7 @@ body::before { opacity: .025; }
 @media(max-width:600px){.institutional-notice{font-size:9px;max-width:300px;margin-top:6px}.patient-modal{max-height:94vh}.patient-fields{grid-template-columns:1fr}.patient-field.full,.patient-validity{grid-column:auto}.patient-modal-header{padding:15px}.patient-form{padding:15px}.patient-form-actions{flex-direction:column-reverse}.patient-submit-btn,.patient-cancel-btn{width:100%}}
 
 /* Financeiro: somente o novo botão e o painel independente. */
-.repasse-btn {
-    position: absolute;
-    top: auto;
-    right: 16px;
-    bottom: 12px;
-    width: 40px;
-    height: 40px;
-    min-height: 40px;
-    padding: 0;
-    flex-direction: row;
-    color: #42bc80;
-}
+.repasse-btn {position:absolute;top:auto;right:16px;bottom:12px;width:40px;height:40px;min-height:40px;padding:0;flex-direction:row;color:#42bc80}
 :root[data-theme="light"] .repasse-btn{color:#18764b}
 .repasse-btn:hover{color:white;background:#197e4f;border-color:#197e4f}
 .repasse-btn:disabled{opacity:.55;cursor:wait}
@@ -1786,3 +1775,27 @@ body::before { opacity: .025; }
 .finance-toast{position:fixed;z-index:800;bottom:94px;left:50%;transform:translateX(-50%);background:var(--surface);color:var(--text);border:1px solid var(--border);box-shadow:0 4px 18px #0005;padding:12px 16px;border-radius:9px;width:max-content;max-width:90vw;font-size:13px}
 .finance-modal label{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:12px 0}
 .finance-modal textarea,.finance-modal select{width:100%;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font:inherit}
+
+/* Histórico mensal e desempenho — apenas no painel financeiro. */
+.finance-month-heading{display:grid;gap:3px;margin:12px 0}
+.finance-month-heading h3,.finance-history-title{font-size:16px}
+.finance-history-title{margin:18px 0 10px}
+.finance-period-total{margin-top:12px}
+.finance-modal input[type="date"],.finance-modal input[type="month"]{min-width:0;width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;color-scheme:dark}
+:root[data-theme="light"] .finance-modal input[type="date"],:root[data-theme="light"] .finance-modal input[type="month"]{color-scheme:light}
+.finance-date-filter label{display:grid;gap:5px}
+.finance-day{border:1px solid var(--border);border-radius:9px;margin-bottom:8px;overflow:hidden}
+.finance-day summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px;background:var(--surface-light)}
+.finance-day summary::-webkit-details-marker{display:none}
+.finance-day summary::after{content:"+";color:var(--accent);font-size:20px;flex:none}
+.finance-day[open] summary::after{content:"−"}
+.finance-day summary b,.finance-day summary span{display:block}
+.finance-day-total{text-align:right;min-width:0;overflow-wrap:anywhere}
+.finance-day-total strong{font-size:14px}
+.finance-day-body{padding:10px}
+.finance-day-pagination:not(:empty){margin:8px 0}
+.finance-history-month{display:grid;width:100%;text-align:left;background:var(--surface-light);color:var(--text);font:inherit;cursor:pointer;gap:4px}
+.finance-rank{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px}
+.finance-rank-position{font-weight:800;font-size:18px;text-align:center;min-width:24px}
+.finance-rank strong{text-align:right;font-size:14px;margin:0}
+@media(max-width:420px){.finance-rank{grid-template-columns:auto minmax(0,1fr)}.finance-rank strong{grid-column:2;text-align:left}.finance-day summary{padding:10px;gap:5px}.finance-day summary b{font-size:12px}.finance-day-total strong{font-size:12px}.finance-date-filter{grid-template-columns:1fr}}

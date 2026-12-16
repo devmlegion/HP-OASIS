@@ -37,10 +37,15 @@ def publish(row,opener=urlopen):
     for filename,confirmed in [("comprovante-de-deposito.pdf",False),("comprovante-de-deposito-confirmado.pdf",True)]:
         if filename in names or (confirmed and row["status"]!="confirmado"):continue
         attachments.append({"id":len(files),"filename":filename});files.append((filename,render_receipt(row,confirmed)))
-    status={"pendente":"Aguardando confirmação","confirmado":"Confirmado","recusado":"Recusado"}[row["status"]]
+    status={"pendente":"Aguardando confirmação","confirmado":"Confirmado","recusado":"Recusado","devolvido":"Devolvido automaticamente"}[row["status"]]
     safe=_plain_text
     content=f"**Comprovante de repasse — {number(row)}**\n**Funcionário:** {safe(row['funcionario_nome'])}\n**Cargo:** {safe(row['funcionario_cargo'])}\n**Valor do depósito:** {money(row['valor_deposito'])}\n**Registro:** {date(row['solicitado_em'])}\n**Situação:** {status}"
-    if row["status"]!="pendente":content+=f"\n**Responsável:** {safe(row['responsavel_nome'])} - {safe(row['responsavel_cargo'])}\n**Análise:** {date(row['analisado_em'])}"
+    if row.get("numero_comprovante_origem") is not None:
+        content+=f"\n**Reapresentação de:** HPOASIS-REP-{int(row['numero_comprovante_origem']):06d} — depósito já declarado."
+    if row["status"] in ("confirmado","recusado"):content+=f"\n**Responsável:** {safe(row['responsavel_nome'])} - {safe(row['responsavel_cargo'])}\n**Análise:** {date(row['analisado_em'])}"
+    if row["status"]=="devolvido":
+        content+="\n**Motivo:** Encerramento mensal — saldo liberado para regularização."
+        if row.get("devolvido_em"):content+="\n**Devolução:** "+date(row["devolvido_em"])
     if row.get("motivo_recusa"):content+="\n**Motivo:** "+safe(row["motivo_recusa"])
     result=call(url,"PATCH" if mid else "POST",{"content":content,"allowed_mentions":{"parse":[]},"attachments":attachments},files,opener)
     result_id=str(result.get("id",""))
@@ -61,7 +66,8 @@ def deliver(repo,row):
     if current.get("discord_publicado_status")==current["status"]:return {"ok":True}
     msg=None;uncertain=False
     try:
-        msg=publish(current)
+        from repasse_service import attach_origin
+        msg=publish(attach_origin(repo,current))
     except UncertainDelivery:
         uncertain=not bool(current.get("discord_mensagem_id"))
         raise
