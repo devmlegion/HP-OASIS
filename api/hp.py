@@ -10,6 +10,7 @@ from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESS
 from render_document import render_document,TZ,STYLES,SECOND,MAPS
 from datetime import datetime
 from history_service import history_action
+from repasse_service import finance_action
 from supabase_repository import RepositoryError,SupabaseRepository
 from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details
 
@@ -18,7 +19,7 @@ ROUTES={
     "/api/auth/login":"login","/api/auth/callback":"callback",
     "/api/auth/session":"session","/api/auth/logout":"logout",
     "/api/documents/generate":"pdf","/api/documents/send":"send","/api/records/vaccination":"vaccination",
-    "/api/records/pregnancy":"pregnancy"
+    "/api/records/pregnancy":"pregnancy","/api/repasse":"repasse"
 }
 # Match the required fields in the panel; clients cannot bypass them with a direct API call.
 REQUIRED_FIELDS={
@@ -154,9 +155,9 @@ class handler(BaseHTTPRequestHandler):
             if route=="logout":
                 return self.json(200,{"ok":True},[cookie(SESSION_COOKIE,"",0)])
             actor=self.current(config)
-            if route not in ("pdf","send","vaccination","pregnancy"):
+            if route not in ("pdf","send","vaccination","pregnancy","repasse"):
                 return self.json(404,{"message":"Rota não encontrada."})
-            if actor["access"]!="admin":
+            if route!="repasse" and actor["access"]!="admin":
                 return self.json(403,{"message":"Operação exclusiva do cargo AdministrativoHP."})
             n=int(self.headers.get("Content-Length","0"))
             if route=="send":
@@ -170,6 +171,10 @@ class handler(BaseHTTPRequestHandler):
                 raise ValueError("Formato de dados inválido.")
             payload=json.loads(self.rfile.read(n))
             if not isinstance(payload,dict):raise ValueError("Dados inválidos.")
+            if route=="repasse":
+                result=finance_action(payload,actor)
+                if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
+                return self.json(200,result)
             if route=="pdf":
                 key=payload.get("key")
                 second=payload.get("second",False)

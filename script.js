@@ -40,6 +40,7 @@ const data = [
 ];
 
 const quantities = {};
+let financeSaleBusy = false;
 const catalog = document.getElementById("catalog");
 const categorySidebar = document.getElementById("categorySidebar");
 const categoryWorkspace = document.getElementById("categoryWorkspace");
@@ -73,11 +74,13 @@ function quantityOf(name) {
 }
 
 function changeQuantity(name, amount) {
+  if (financeSaleBusy) return;
   quantities[name] = Math.max(0, quantityOf(name) + amount);
   render();
 }
 
 function clearAll() {
+  if (financeSaleBusy) return;
   Object.keys(quantities).forEach(name => quantities[name] = 0);
   discountInput.value = "30";
   render();
@@ -882,3 +885,108 @@ if (location.pathname === "/painel") {
     });
   }
 }
+
+// Financeiro HP: independent from the existing summary and medical documents.
+(() => {
+  const button=document.createElement("button");
+  button.type="button";button.className="header-action repasse-btn";button.title="Registrar venda / Controle de repasses";
+  button.setAttribute("aria-label",button.title);
+  button.innerHTML='<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>';
+  document.querySelector(".total-panel").append(button);
+  const overlay=document.createElement("div");overlay.className="finance-overlay";overlay.hidden=true;
+  overlay.innerHTML='<section class="finance-modal" role="dialog" aria-modal="true" aria-labelledby="finance-title"><header class="finance-header"><div><h2 id="finance-title">Controle de repasses</h2><p id="finance-name"></p></div><button type="button" class="summary-close" data-faction="close" aria-label="Fechar">×</button></header><nav class="finance-tabs" aria-label="Repasses"></nav><div class="finance-body"></div><div class="finance-status" role="status"></div></section>';
+  document.body.append(overlay);
+  const body=overlay.querySelector(".finance-body"), tabs=overlay.querySelector(".finance-tabs"),status=overlay.querySelector(".finance-status");
+  const name=overlay.querySelector("#finance-name");
+  let state=null,tab="summary",busy=false,revision=0,pendingSale=null,pendingDeposit=null,offset=0;
+  const fmt=v=>money(v||0), esc=escapeHTML;
+  const date=v=>new Date(v).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"});
+  const ref=r=>"HPOASIS-REP-"+String(r.numero_comprovante).padStart(6,"0");
+  const label=s=>({pendente:"Aguardando confirmação",confirmado:"Confirmado",recusado:"Recusado"}[s]||s);
+  const color=s=>({pendente:"finance-gold",confirmado:"finance-green",recusado:"finance-red"}[s]||"");
+  function toast(msg){document.querySelector(".finance-toast")?.remove(); const el=document.createElement("div");el.className="finance-toast";el.setAttribute("role","status");el.textContent=msg;document.body.append(el);setTimeout(()=>el.remove(),6500);}
+  async function request(payload,pdf=false){
+    const r=await fetch("/api/repasse",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.message||"Não foi possível concluir. Tente novamente.");}
+    return pdf?r.blob():r.json();
+  }
+  function card(title,value,cls=""){return '<div class="finance-card"><div class="finance-muted">'+esc(title)+'</div><strong class="'+cls+'">'+esc(value)+'</strong></div>';}
+  function action(title,act,extra="",cls=""){return '<button type="button" class="finance-button '+cls+'" data-faction="'+act+'" '+extra+'>'+esc(title)+'</button>';}
+  const close=()=>{if(busy)return;revision++;overlay.hidden=true;button.focus();};
+  let directionRoles=[],directionFilter="pendente";
+  function renderTabs(){tabs.innerHTML=[["summary","Resumo"],["sales","Vendas"],["deposits","Depósitos"],...(directionRoles.length?[["direction","Prestações de contas"]]:[])].map(([v,l])=>action(l,"tab",'data-tab="'+v+'"',tab===v?"active":"")).join("");}
+  async function render(next="summary",page=0){
+    const turn=++revision;tab=next;offset=page;body.textContent="Carregando…";status.textContent="";
+    try{
+      state=await request({action:"summary"});
+      if(turn!==revision)return;
+      name.textContent=state.nome;directionRoles=state.direcao||[];renderTabs();
+      if(tab==="summary"){
+        const r=state.resumo;
+        body.innerHTML='<div class="finance-grid">'+card("Total comercializado",fmt(r.comercializado))+card("Lucro do funcionário",fmt(r.lucro),"finance-green")+card("Repasse total (30%)",fmt(r.repasse))+card("Vendas registradas",r.vendas)+'</div>'+card("Disponível para depositar",fmt(r.disponivel),"finance-gold")+card("Aguardando confirmação",fmt(r.pendente),"finance-gold")+card("Depósitos confirmados",fmt(r.confirmado),"finance-green")+action("Registrar depósito","prepare-deposit",Number(r.disponivel)>0?"":"disabled","primary");
+        return;
+      }
+      const result=await request({action:tab,offset:page,...(tab==="direction"?{status:directionFilter}:{})});if(turn!==revision)return;
+      let html=tab==="direction"&&result.totals?'<div class="finance-grid">'+card("Depósitos pendentes",result.totals.quantidade)+card("Total aguardando",fmt(result.totals.valor),"finance-gold")+'</div><label for="finance-direction-filter">Filtrar situação</label><select id="finance-direction-filter">'+["pendente","confirmado","recusado","todos"].map(v=>'<option value="'+v+'" '+(v===directionFilter?'selected':'')+'>'+(v==="todos"?"Todos":label(v))+'</option>').join('')+'</select>':"";
+      html+=result.rows.map(r=>{
+        if(tab==="sales")return '<div class="finance-card"><div class="finance-muted">'+esc(date(r.registrado_em))+'</div><strong>'+fmt(r.valor_venda)+'</strong><div class="finance-row"><span>Repasse (30%)</span><span>'+fmt(r.valor_repasse)+'</span></div><div class="finance-muted">'+(r.itens||[]).map(i=>esc(i.quantidade+" × "+i.nome)).join(" · ")+'</div></div>';
+        const id=esc(r.id);
+        return '<div class="finance-card"><b>'+esc(ref(r))+'</b><div class="finance-muted">'+esc(r.funcionario_nome)+' · '+esc(date(r.solicitado_em))+'</div><div class="'+color(r.status)+'">'+label(r.status)+'</div><strong>'+fmt(r.valor_deposito)+'</strong>'+(r.motivo_recusa?'<p>'+esc(r.motivo_recusa)+'</p>':'')+'<div class="finance-actions">'+action("Comprovante PDF","pdf",'data-id="'+id+'"')+(r.status==="confirmado"?action("PDF confirmado","pdf-confirmed",'data-id="'+id+'"'):"")+(r.discord_publicado_status!==r.status?action("Atualizar Discord","discord",'data-id="'+id+'"'):"")+(tab==="direction"&&r.status==="pendente"?action("Recusar","prepare-reject",'data-id="'+id+'"')+action("Confirmar","prepare-confirm",'data-id="'+id+'"',"primary"):"")+'</div></div>';
+      }).join("");
+      body.innerHTML=html+(result.rows.length?"":"Nenhum registro encontrado.")+'<div class="finance-actions">'+(page?action("Página anterior","previous"):"")+(result.more?action("Mais registros","next"):"")+'</div>';
+    }catch(e){if(turn===revision){body.textContent="";status.textContent=e.message;}}
+  }
+  async function registerSale(){
+    const items=allItems().filter(i=>quantityOf(i.name)>0).map(i=>({name:i.name,quantity:quantityOf(i.name)}));
+    if(!items.length){overlay.hidden=false;await render();return;}
+    if(financeSaleBusy)return;
+    const fingerprint=JSON.stringify(items);
+    if(!pendingSale||pendingSale.fingerprint!==fingerprint)pendingSale={fingerprint,key:crypto.randomUUID()};
+    financeSaleBusy=true;button.disabled=true;
+    try{
+      const r=await request({action:"sale",items,operation:pendingSale.key});
+      financeSaleBusy=false;clearAll();pendingSale=null;toast("Venda registrada com sucesso! Repasse: "+fmt(r.venda.valor_repasse));
+    }catch(e){toast(e.message+" Pedido mantido. Tente novamente.");}
+    finally{financeSaleBusy=false;button.disabled=false;}
+  }
+  button.addEventListener("click",registerSale);
+  overlay.addEventListener("change",e=>{if(e.target.id==="finance-direction-filter"&&!busy){directionFilter=e.target.value;render("direction");}});
+  overlay.addEventListener("click",async e=>{
+    if(e.target===overlay){close();return;}
+    const b=e.target.closest("[data-faction]");if(!b||busy)return;
+    const a=b.dataset.faction;
+    if(a==="close"){close();return;}
+    if(a==="tab"){await render(b.dataset.tab);return;}
+    if(a==="previous"||a==="next"){await render(tab,Math.max(0,offset+(a==="next"?50:-50)));return;}
+    if(a==="prepare-deposit"){
+      body.innerHTML=card("Valor disponível para repasse",fmt(state.resumo.disponivel),"finance-green")+'<label><input id="finance-declare" type="checkbox"> Declaro que realizei o depósito no banco do Hospital do Sul.</label><div class="finance-actions">'+action("Cancelar","back")+action("Registrar depósito","deposit",'',"primary")+'</div>';return;
+    }
+    if(a==="prepare-confirm"||a==="prepare-reject"){
+      const reject=a==="prepare-reject";
+      body.innerHTML='<h3>'+ (reject?"Recusar depósito":"Confirmar depósito")+'</h3><label for="finance-role">Responsável pela análise</label><select id="finance-role">'+directionRoles.map(r=>'<option value="'+esc(r)+'">'+(r==="director"?"Diretor":"Diretora")+'</option>').join("")+'</select>'+(reject?'<label for="finance-reason">Motivo da recusa</label><textarea id="finance-reason" maxlength="250"></textarea>':'<p class="finance-muted">Confirme somente após conferir o depósito no banco.</p>')+'<div class="finance-actions">'+action("Cancelar","back")+action(reject?"Recusar":"Confirmar","decide",'data-id="'+esc(b.dataset.id)+'" data-status="'+(reject?"recusado":"confirmado")+'"',"primary")+'</div>';return;
+    }
+    if(a==="back"){await render(tab);return;}
+    busy=true;b.disabled=true;status.textContent="";
+    try{
+      if(a==="deposit"){
+        if(!document.querySelector("#finance-declare").checked)throw new Error("Confirme a declaração do depósito.");
+        const amount=state.resumo.disponivel;
+        if(!pendingDeposit||String(pendingDeposit.amount)!==String(amount))pendingDeposit={amount,key:crypto.randomUUID()};
+        const result=await request({action:"deposit",amount,operation:pendingDeposit.key,declared:true});
+        pendingDeposit=null;let msg="Depósito registrado. Aguardando confirmação.";
+        try{await request({action:"discord",id:result.deposito.id});}catch(_){msg+=" Discord pendente; confira o histórico.";}
+        await render("deposits");toast(msg);
+      }else if(a==="decide"){
+        const result=await request({action:"decide",id:b.dataset.id,role:document.querySelector("#finance-role").value,status:b.dataset.status,reason:document.querySelector("#finance-reason")?.value||""});
+        let msg="Decisão registrada.";try{await request({action:"discord",id:result.deposito.id});}catch(_){msg+=" Discord pendente; confira o canal.";}
+        await render("direction");toast(msg);
+      }else if(a==="discord"){
+        await request({action:"discord",id:b.dataset.id});await render(tab,offset);toast("Discord atualizado.");
+      }else if(a==="pdf"||a==="pdf-confirmed"){
+        const blob=await request({action:"receipt",id:b.dataset.id,confirmed:a==="pdf-confirmed"},true);
+        const url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=a==="pdf-confirmed"?"comprovante-de-deposito-confirmado.pdf":"comprovante-de-deposito.pdf";link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      }
+    }catch(e){status.textContent=e.message;}finally{busy=false;b.disabled=false;}
+  });
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!overlay.hidden)close();});
+})();

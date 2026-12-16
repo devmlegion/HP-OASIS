@@ -53,6 +53,10 @@
     {
       "source": "/api/documents/send",
       "destination": "/api/hp?_hp=send"
+    },
+    {
+      "source": "/api/repasse",
+      "destination": "/api/hp?_hp=repasse"
     }
   ]
 }
