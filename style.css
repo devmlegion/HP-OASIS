@@ -1747,7 +1747,18 @@ body::before { opacity: .025; }
 @media(max-width:600px){.institutional-notice{font-size:9px;max-width:300px;margin-top:6px}.patient-modal{max-height:94vh}.patient-fields{grid-template-columns:1fr}.patient-field.full,.patient-validity{grid-column:auto}.patient-modal-header{padding:15px}.patient-form{padding:15px}.patient-form-actions{flex-direction:column-reverse}.patient-submit-btn,.patient-cancel-btn{width:100%}}
 
 /* Financeiro: somente o novo botão e o painel independente. */
-.repasse-btn {position:absolute;right:16px;bottom:12px;width:40px;height:40px;min-height:40px;padding:0;flex-direction:row;color:#42bc80}
+.repasse-btn {
+    position: absolute;
+    top: auto;
+    right: 16px;
+    bottom: 12px;
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    flex-direction: row;
+    color: #42bc80;
+}
 :root[data-theme="light"] .repasse-btn{color:#18764b}
 .repasse-btn:hover{color:white;background:#197e4f;border-color:#197e4f}
 .repasse-btn:disabled{opacity:.55;cursor:wait}
