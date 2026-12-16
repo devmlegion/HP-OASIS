@@ -54,7 +54,7 @@ def render_receipt(row,confirmed=False):
                 else:
                     page.draw_circle((x*S,y*S),8*S,color=rgb(GOLD),width=.8*S)
                     text("$",x,y+4,12,0xaf8c37,"bold","center",18)
-        picture("HP-socorristas.webp",(77,20,243,99))
+        picture("HP-socorristas.png",(77,20,243,99))
         line(42,105,278,105,GOLD,1.5)
         text("COMPROVANTE DE REPASSE",160,124,13.5,BLUE,"bold","center")
         text("Nº "+number(row),160,140,10,GRAY,"regular","center")
@@ -78,7 +78,7 @@ def render_receipt(row,confirmed=False):
             end=text(row["responsavel_nome"],145,514,24,0,row["responsavel_cargo"],"center",162)
             line(65,519,255,519,GRAY,.8)
             cx=min(247,max(213,end+11))
-            picture("CarimboHPSUL.webp",(cx-34,469,cx+34,537),45)
+            picture("CarimboHPSUL.png",(cx-34,469,cx+34,537),45)
             text("Direção do Hospital do Sul",160,550,9,GRAY,"regular","center")
             text("Prestação de contas conferida e baixada",160,573,9,GRAY,"regular","center")
             text("no controle financeiro institucional.",160,585,9,GRAY,"regular","center")
