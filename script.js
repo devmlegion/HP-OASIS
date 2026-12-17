@@ -8,7 +8,7 @@ const data = [
   { category: "Itens Médicos", icon: "clipboard", items: [
     ["Relógio HP", 7500],
     /* HP_ADMIN_ITEMS_BEGIN */
-    ["Teste de Gravidez", 500],
+    ["Teste de Gravidez", 500, "NÃO VENDER"],
     ["Balão Azul", 1000, "NÃO VENDER"], ["Balão Rosa", 1000, "NÃO VENDER"]
     /* HP_ADMIN_ITEMS_END */
   ]},
