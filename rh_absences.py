@@ -78,7 +78,7 @@ def absence_embed(row, current=None):
         fields.append({"name":"✅ Retorno antecipado","value":brdate(row["retorno_antecipado"]),"inline":False})
     fields.append({"name":"Situação","value":label,"inline":False})
     return {"embeds":[{"title":title,"color":color,"fields":fields,
-                        "footer":{"text":"Hospital do Sul • SIS-HUSUL"}}],"allowed_mentions":{"parse":[]}}
+                        "footer":{"text":"Hospital do Sul • SIS-HPSUL"}}],"allowed_mentions":{"parse":[]}}
 
 def absence_action(payload, actor, repo=None, current=None):
     # No employee name, target id, role or privileges can be provided by a browser.

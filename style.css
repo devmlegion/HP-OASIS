@@ -1837,6 +1837,9 @@ body::before { opacity: .025; }
 .rh-course-decision textarea{resize:vertical}
 /* Read-only RH record. */
 .rh-record-profile strong{margin:0}
+.rh-record-name{min-width:0;overflow-wrap:anywhere}
+.rh-record-name strong,.rh-record-role{display:block}
+.rh-record-role{font-size:13px;margin-top:4px}
 .rh-record-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
 .rh-record-dates b,.rh-record-dates span{display:block;font-size:13px;overflow-wrap:anywhere}
 .rh-record-metric{margin-bottom:0}

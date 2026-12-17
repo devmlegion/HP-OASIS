@@ -4,7 +4,7 @@ from urllib.request import Request,urlopen
 from urllib.parse import urlsplit,urlunsplit
 from urllib.error import HTTPError,URLError
 from uuid import uuid4
-from discord_documents import webhook_url,_plain_text,DeliveryError,document_embed
+from discord_documents import webhook_url,_plain_text,DeliveryError,document_embed,document_components,COMPONENTS_V2,components_url,components_acknowledged,component_file_attachments
 from repasse_pdf import render_receipt,number,money,date
 
 class UncertainDelivery(DeliveryError):pass
@@ -27,11 +27,17 @@ def call(url,method="GET",payload=None,files=(),opener=urlopen):
 
 def publish(row,opener=urlopen):
     url=webhook_url("FINANCEIRO");mid=row.get("discord_mensagem_id")
-    old=[]
+    old=[];v2=True
     if mid:
         if not re.fullmatch(r"\d+",str(mid)):raise DeliveryError("Identificação da mensagem inválida.")
         p=urlsplit(url);url=urlunsplit((p.scheme,p.netloc,p.path.rstrip("/")+"/messages/"+str(mid),"",""))
-        old=call(url,opener=opener).get("attachments",[])
+        previous=call(url,opener=opener)
+        # V2 is irreversible; maintain the existing layout of legacy messages.
+        v2=bool(previous.get("flags",0)&COMPONENTS_V2)
+        if v2:
+            try:old=component_file_attachments(previous)
+            except (ValueError,TypeError,AttributeError):raise DeliveryError("Não foi possível identificar os comprovantes originais.") from None
+        else:old=previous.get("attachments",[])
     attachments=[{"id":a["id"],"filename":a["filename"]} for a in old]
     names={a["filename"] for a in old};files=[]
     for filename,confirmed in [("comprovante-de-deposito.pdf",False),("comprovante-de-deposito-confirmado.pdf",True)]:
@@ -47,11 +53,19 @@ def publish(row,opener=urlopen):
         content+="\n**Motivo:** Encerramento mensal — saldo liberado para regularização."
         if row.get("devolvido_em"):content+="\n**Devolução:** "+date(row["devolvido_em"])
     if row.get("motivo_recusa"):content+="\n**Motivo:** "+safe(row["motivo_recusa"])
-    result=call(url,"PATCH" if mid else "POST",{"content":"","embeds":[document_embed(content)],"allowed_mentions":{"parse":[]},"attachments":attachments},files,opener)
+    if v2:
+        payload=document_components(content,attachments)
+        url=components_url(url)
+    else:
+        payload={"content":"","embeds":[document_embed(content)],"allowed_mentions":{"parse":[]},"attachments":attachments}
+    result=call(url,"PATCH" if mid else "POST",payload,files,opener)
+    if v2 and not components_acknowledged(result,attachments):
+        raise UncertainDelivery("Discord não confirmou a disposição dos comprovantes.")
     result_id=str(result.get("id",""))
     if not re.fullmatch(r"\d+",result_id) or (mid and result_id!=str(mid)):raise UncertainDelivery("Discord não confirmou a mensagem.")
-    result_names={a.get("filename") for a in result.get("attachments",[])}
-    if not {a["filename"] for a in attachments}.issubset(result_names):raise UncertainDelivery("Discord não confirmou os anexos.")
+    if not v2:
+        result_names={a.get("filename") for a in result.get("attachments",[])}
+        if not {a["filename"] for a in attachments}.issubset(result_names):raise UncertainDelivery("Discord não confirmou os anexos.")
     return result_id
 
 def single(value):

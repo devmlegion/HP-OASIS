@@ -58,7 +58,7 @@ def movement_embed(r):
     field("📝 Observação",r.get("observacao"))
     field("👤 Responsável",r["responsavel_nome"]+" · "+r["responsavel_cargo"])
     field("Situação no Discord",{"pendente":"PENDENTE DE CONFERÊNCIA MANUAL","conferido":"CONFERIDO","nao_aplicavel":"NÃO SE APLICA"}[r["situacao_discord"]])
-    return {"embeds":[{"title":title,"color":color,"fields":fields,"footer":{"text":"Hospital do Sul • SIS-HUSUL"}}],"allowed_mentions":{"parse":[]}}
+    return {"embeds":[{"title":title,"color":color,"fields":fields,"footer":{"text":"Hospital do Sul • SIS-HPSUL"}}],"allowed_mentions":{"parse":[]}}
 
 def movement_action(config,payload,actor,repo=None):
     fields={"movement_context":{"action","id_cidade","offset"},"movement_register":{"action","ticket","tipo","cargo_destino","data_admissao","observacao","chave"},

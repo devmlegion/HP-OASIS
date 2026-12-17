@@ -27,14 +27,15 @@
 
 Os testes reais de produção dependem da publicação na Vercel e da autorização para utilizar as integrações reais.
 
-## Recursos Humanos — SIS-HUSUL (RP)
+## Recursos Humanos — SIS-HPSUL (RP)
 
 O módulo usa o mesmo projeto Supabase e o login Discord existente. Não é necessário outro bot, projeto Vercel ou banco. O RH usa os cargos funcionais já cadastrados em `rh_cargos`, não os cargos técnicos de acesso ao painel.
 
 Variáveis privadas de webhook na Vercel (Production):
 - DISCORD_WEBHOOK_AUSENCIAS — comunicados de ausência.
 - DISCORD_WEBHOOK_RH_FUNCIONAL — admissões, promoções, rebaixamentos, advertências e exonerações.
-- DISCORD_WEBHOOK_AEROMEDICO e DISCORD_WEBHOOK_SOCORRISTA — solicitações, resultados e certificados dos respectivos cursos.
+- DISCORD_WEBHOOK_SOLICITACOES_CURSOS — solicitações, agendamentos e resultados de ambos os cursos.
+- DISCORD_WEBHOOK_AEROMEDICO e DISCORD_WEBHOOK_SOCORRISTA — certificados dos respectivos cursos. Aplicar rh-cursos-canais.sql antes da implantação; ativar o novo destino somente após a versão estar em produção.
 - DISCORD_WEBHOOK_LABORATORIO — exames clínicos.
 - As variáveis existentes dos documentos, segundas vias e financeiro permanecem.
 

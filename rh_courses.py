@@ -6,14 +6,14 @@ import re
 
 from rh_identity import synchronize,public_identity
 from supabase_repository import SupabaseRepository,RepositoryError
-from discord_documents import _plain_text,webhook_url,DeliveryError,DOCUMENT_COLOR
-from rh_course_delivery import deliver,publish
+from discord_documents import _plain_text,webhook_url,DeliveryError,DOCUMENT_COLOR,document_components,message_content
+from rh_course_delivery import deliver,publish,deliver_certificate
 from specialty_fonts import course_fonts
 from training_documents import render_certificate
 
 TZ=ZoneInfo("America/Sao_Paulo")
 COURSES={"aeromedico":("Formação de Aeromédico","AEROMEDICO"),"socorrista":("Formação de Socorrista","SOCORRISTA")}
-SELECT="id,funcionario_discord_id,funcionario_nome,funcionario_id_cidade,funcionario_cargo,curso_codigo,pretendido_em,agendado_em,proposto_em,situacao,instrutor_discord_id,instrutor_nome,observacao,finalizado_em,certificado_emitido_em,certificado_fonte,discord_mensagem_id,discord_publicado_em,discord_envio_token,discord_entrega_incerta,registrado_em,atualizado_em"
+SELECT="id,funcionario_discord_id,funcionario_nome,funcionario_id_cidade,funcionario_cargo,curso_codigo,pretendido_em,agendado_em,proposto_em,situacao,instrutor_discord_id,instrutor_nome,observacao,finalizado_em,certificado_emitido_em,certificado_fonte,discord_mensagem_id,discord_publicado_em,discord_envio_token,discord_entrega_incerta,discord_canal_separado,discord_certificado_mensagem_id,discord_certificado_publicado_em,discord_certificado_envio_token,discord_certificado_entrega_incerta,registrado_em,atualizado_em"
 STATES={"pendente":"Pendente","agendado":"Agendado","reagendamento":"Reagendamento proposto","aprovado":"Aprovado","reprovado":"Reprovado","recusado":"Recusado","cancelado":"Cancelado"}
 PAGE=20
 
@@ -47,20 +47,27 @@ def public_course(row,current=None,actor=None,instructor=False):
         "curso":COURSES[code][0],"situacao_texto":STATES[row["situacao"]],"discord_publicado":bool(row.get("discord_publicado_em")),"discord_entrega_incerta":bool(row.get("discord_entrega_incerta"))}
     now=current or datetime.now(TZ)
     state=row["situacao"];scheduled=instant(row.get("agendado_em"))
-    result["pode_publicar"]=not result["discord_publicado"] and not result["discord_entrega_incerta"] and not row.get("certificado_emitido_em")
+    separate=bool(row.get("discord_canal_separado"))
+    request_pending=not result["discord_publicado"] and not result["discord_entrega_incerta"]
+    result["pode_publicar"]=request_pending and (separate or not row.get("certificado_emitido_em"))
+    if separate:
+        result.update(discord_canal_separado=True,discord_certificado_publicado=bool(row.get("discord_certificado_publicado_em")),
+            discord_certificado_entrega_incerta=bool(row.get("discord_certificado_entrega_incerta")),pode_publicar_certificado=False)
     result["pode_responder"]=(state=="reagendamento")
     result["pode_cancelar"]=state in ("pendente","reagendamento","agendado") and not (state=="agendado" and scheduled and scheduled<=now)
     if instructor:
         uid=actor["discord_id"]
         owner=row.get("instrutor_discord_id")
         can_act=row["funcionario_discord_id"]!=uid and (not owner or owner==uid)
+        certificate_pending=separate and bool(row.get("certificado_emitido_em")) and not row.get("discord_certificado_publicado_em") and not row.get("discord_certificado_entrega_incerta")
         result.update(funcionario_nome=row["funcionario_nome"],funcionario_id_cidade=row["funcionario_id_cidade"],
             funcionario_cargo=row["funcionario_cargo"],pode_confirmar=can_act and state=="pendente" and instant(row["pretendido_em"])>now,
             pode_reagendar=can_act and state in ("pendente","agendado","reagendamento"),
             pode_recusar=can_act and state in ("pendente","agendado","reagendamento"),
             pode_concluir=can_act and owner==uid and state=="agendado" and scheduled is not None and scheduled<=now,
             pode_emitir=can_act and owner==uid and state=="aprovado",
-            pode_publicar=can_act and not result["discord_publicado"] and not result["discord_entrega_incerta"] and (not row.get("certificado_emitido_em") or owner==uid),
+            pode_publicar=can_act and request_pending and (separate or not row.get("certificado_emitido_em") or owner==uid),
+            pode_publicar_certificado=bool(can_act and owner==uid and certificate_pending),
             certificado_fonte=row.get("certificado_fonte"),
             fontes=list(course_fonts(document_key(code),actor.get("signature_roles",[]))) if can_act and owner==uid and state=="aprovado" else [])
     return result
@@ -86,7 +93,7 @@ def course_embed(row):
             {"name":"📅 Data pretendida","value":start.strftime("%d/%m/%Y"),"inline":True},
             {"name":"🕒 Horário","value":start.strftime("%H:%M"),"inline":True},
             {"name":"Situação","value":STATES[row["situacao"]].upper(),"inline":False}],
-        "footer":{"text":"Hospital do Sul • SIS-HUSUL"}}],"allowed_mentions":{"parse":[]}}
+        "footer":{"text":"Hospital do Sul • SIS-HPSUL"}}],"allowed_mentions":{"parse":[]}}
     e=payload["embeds"][0]
     state=row["situacao"]
     e["color"]=0xD14B4B if state in ("reprovado","recusado","cancelado") else 0x36A269 if state=="aprovado" else 0x3983C9
@@ -97,10 +104,34 @@ def course_embed(row):
     if row.get("observacao"):e["fields"].append({"name":"📝 Parecer / observação","value":_plain_text(row["observacao"]),"inline":False})
     if state=="reprovado":e["description"]="Solicitamos que o aluno retorne para uma nova tentativa do curso."
     if state=="aprovado" and row.get("certificado_emitido_em"):
-        payload["embeds"].append({"title":"📄 Certificado emitido","color":DOCUMENT_COLOR,"description":COURSES[code][0],"footer":{"text":"Hospital do Sul • SIS-HUSUL"}})
-    return COURSES[code][1],payload
+        if row.get("discord_canal_separado"):
+            e["fields"].append({"name":"📄 Certificado","value":"Emitido","inline":False})
+        else:
+            payload["embeds"].append({"title":"📄 Certificado emitido","color":DOCUMENT_COLOR,"description":COURSES[code][0],"footer":{"text":"Hospital do Sul • SIS-HPSUL"}})
+    return ("SOLICITACOES_CURSOS" if row.get("discord_canal_separado") else COURSES[code][1]),payload
 
-def notify(repo,row,actor):
+def notify(repo,row,actor,certificate=False):
+    if row.get("discord_canal_separado"):
+        if certificate:
+            try:url=webhook_url(COURSES[row["curso_codigo"]][1])
+            except DeliveryError:return row,"Certificado salvo. Webhook do curso não configurado."
+            def certificate_publisher(snapshot):
+                try:pdf=render_certificate(document_key(snapshot["curso_codigo"]),certificate_values(snapshot,snapshot["certificado_fonte"]),actor)
+                except Exception:raise DeliveryError("Não foi possível preparar o certificado.") from None
+                title="Certificado de "+("Aeromédico" if snapshot["curso_codigo"]=="aeromedico" else "Socorrista")
+                details={"patient":snapshot["funcionario_nome"],"patient_id":snapshot["funcionario_id_cidade"],"doctor":snapshot["instrutor_nome"]}
+                content=message_content(title,details,datetime.now(TZ),True)
+                filename="certificado-"+snapshot["curso_codigo"]+".pdf"
+                payload=document_components(content,[{"id":0,"filename":filename}])
+                return publish({**snapshot,"discord_mensagem_id":None},payload,url=url,pdf=pdf)
+            final,message=deliver_certificate(repo,row,actor,certificate_publisher)
+            if final.get("discord_certificado_publicado_em") and not final.get("discord_publicado_em"):
+                final,request_message=notify(repo,final,actor)
+                message+=" "+request_message
+            return final,message
+        try:url=webhook_url("SOLICITACOES_CURSOS")
+        except DeliveryError:return row,"Registro salvo. Webhook das solicitações não configurado."
+        return deliver(repo,row,lambda r:course_embed(r)[1],publisher=lambda snapshot,payload:publish(snapshot,payload,url=url))
     try:url=webhook_url(COURSES[row["curso_codigo"]][1])
     except DeliveryError:return row,"Registro salvo. Webhook do curso não configurado."
     def publisher(snapshot,payload):
@@ -117,7 +148,7 @@ def notify(repo,row,actor):
 def courses_action(payload,actor,repo=None,current=None):
     allowed={"course_list":{"action","offset"},"course_request":{"action","curso","pretendido","chave"},
         "course_response":{"action","id","acao"},
-        "course_publish":{"action","id"},
+        "course_publish":{"action","id","destino"},
         "course_certificate":{"action","id","fonte"},
         "course_instructor_list":{"action","offset","curso"},
         "course_analyze":{"action","id","acao","novo_horario","observacao"},
@@ -137,9 +168,14 @@ def courses_action(payload,actor,repo=None,current=None):
         if row.get("id")!=sid:raise PermissionError("Solicitação não autorizada.")
         own=perms["solicitar_cursos"] and row["funcionario_discord_id"]==actor["discord_id"]
         instructor=row["curso_codigo"] in perms["instrutor_cursos"] and row.get("instrutor_discord_id") in (None,actor["discord_id"])
-        if not (own or instructor) or (row.get("certificado_emitido_em") and not (instructor and row.get("instrutor_discord_id")==actor["discord_id"])):
+        destination=payload.get("destino","solicitacao")
+        if destination not in ("solicitacao","certificado"):
+            raise ValueError("Destino de publicação inválido.")
+        separate=bool(row.get("discord_canal_separado"))
+        responsible=instructor and row.get("instrutor_discord_id")==actor["discord_id"]
+        if not (own or instructor) or (not separate and row.get("certificado_emitido_em") and not responsible) or (destination=="certificado" and (not responsible or not row.get("certificado_emitido_em"))):
             raise PermissionError("Publicação não autorizada.")
-        row,message=notify(repo,row,actor)
+        row,message=notify(repo,row,actor,certificate=destination=="certificado")
         return {"ok":True,"message":message,"row":public_course(row,current)}
     if action in ("course_instructor_list","course_analyze","course_complete"):
         return instructor_action(payload,actor,identity,repo,current or datetime.now(TZ))

@@ -1,7 +1,7 @@
 """Deliver the exact emitted PDF through a server-held Discord webhook."""
 from discord_auth import seal,unseal,AuthError
 import hashlib,hmac,json,os,re,secrets,time,unicodedata
-from urllib.parse import urlsplit,urlunsplit,urlencode
+from urllib.parse import urlsplit,urlunsplit,urlencode,parse_qsl,unquote
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError,URLError
 from datetime import datetime
@@ -12,6 +12,7 @@ TZ=ZoneInfo("America/Sao_Paulo")
 
 MAX_PDF_BYTES=4_000_000
 DOCUMENT_COLOR=0x95A5A6
+COMPONENTS_V2=32768
 DOCS={
  "adoption":("PSICOLOGIA","Laudo Psicológico - Adoção"),
  "weapons":("PSICOLOGIA","Laudo Psicológico - Porte de Armas"),
@@ -78,7 +79,61 @@ def document_embed(content,color=DOCUMENT_COLOR,icon="📄"):
     """Keep the existing metadata, using the approved native Discord color bar."""
     heading,_,body=content.partition("\n")
     return {"title":icon+" "+heading.removeprefix("**").removesuffix("**"),
-            "description":body,"color":color,"footer":{"text":"Hospital do Sul • SIS-HUSUL"}}
+            "description":body,"color":color,"footer":{"text":"Hospital do Sul • SIS-HPSUL"}}
+
+def components_url(url):
+    p=urlsplit(url)
+    query=dict(parse_qsl(p.query))
+    query["with_components"]="true"
+    return urlunsplit((p.scheme,p.netloc,p.path,urlencode(query),""))
+
+def document_components(content,attachments,color=DOCUMENT_COLOR,icon="📄"):
+    """Approved ordered layout: metadata, divider, then the actual attached PDFs."""
+    heading,_,body=content.partition("\n")
+    text=icon+" "+heading+("\n\n"+body if body else "")+"\n\n-# Hospital do Sul • SIS-HPSUL"
+    children=[{"type":10,"content":text},{"type":14,"divider":True,"spacing":1}]
+    children.extend({"type":13,"file":{"url":"attachment://"+entry["filename"]}} for entry in attachments)
+    return {"flags":COMPONENTS_V2,"components":[{"type":17,"accent_color":color,"components":children}],
+            "allowed_mentions":{"parse":[]},"attachments":attachments}
+
+def component_file_attachments(result):
+    """Discord V2 may expose the PDF only in the File component, not attachments."""
+    if not isinstance(result,dict) or not isinstance(result.get("flags"),int) or not result["flags"]&COMPONENTS_V2:
+        raise ValueError("Mensagem não utiliza componentes V2.")
+    containers=result.get("components",[])
+    if len(containers)!=1 or containers[0].get("type")!=17:
+        raise ValueError("Container do documento não encontrado.")
+    children=containers[0].get("components",[])
+    types=[c.get("type") for c in children]
+    if len(types)<3 or types[:2]!=[10,14] or any(t!=13 for t in types[2:]):
+        raise ValueError("Ordem dos componentes inválida.")
+    top=result.get("attachments") or []
+    found=[]
+    for c in children[2:]:
+        f=c.get("file") or {}
+        url=urlsplit(f.get("url") or "")
+        m=re.fullmatch(r"/attachments/[0-9]{17,20}/([0-9]{17,20})/([^/]+)",url.path) if url.scheme=="https" and url.netloc in ("cdn.discordapp.com","media.discordapp.net") else None
+        aid=str(f.get("attachment_id") or (m.group(1) if m else ""))
+        name=c.get("name") or (unquote(m.group(2)) if m else None)
+        if not aid and name:
+            matching=[a for a in top if a.get("filename")==name]
+            if len(matching)==1:aid=str(matching[0].get("id") or "")
+        if not name and aid:
+            matching=[a for a in top if str(a.get("id"))==aid]
+            if len(matching)==1:name=matching[0].get("filename")
+        if not re.fullmatch(r"[0-9]{17,20}",aid) or not isinstance(name,str) or not name:
+            raise ValueError("Identificação do PDF não confirmada.")
+        if any(a["id"]==aid or a["filename"]==name for a in found):
+            raise ValueError("PDF duplicado.")
+        found.append({"id":aid,"filename":name})
+    return found
+
+def components_acknowledged(result,attachments):
+    """Validate ordered files and keep the original attachment IDs on PATCH."""
+    try:received=component_file_attachments(result)
+    except (ValueError,TypeError,AttributeError):return False
+    if [a["filename"] for a in received]!=[a["filename"] for a in attachments]:return False
+    return all(not re.fullmatch(r"[0-9]{17,20}",str(expected.get("id",""))) or str(expected["id"])==actual["id"] for expected,actual in zip(attachments,received))
 
 def make_ticket(config,actor,key,second,pdf,values,issued):
     _,title=route(key,second)
@@ -109,12 +164,12 @@ def webhook_url(channel):
 
 def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     channel,title,details=verify_ticket(config,actor,ticket,pdf)
-    url=webhook_url(channel)
+    url=components_url(webhook_url(channel))
     boundary="hp_"+secrets.token_hex(18)
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
     filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
     content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA"))
-    payload={"embeds":[document_embed(content)],"allowed_mentions":{"parse":[]},"attachments":[{"id":0,"filename":filename}]}
+    payload=document_components(content,[{"id":0,"filename":filename}])
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
         +json.dumps(payload,ensure_ascii=False).encode()+b"\r\n"
@@ -125,7 +180,7 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     try:
         with opener(req,timeout=18) as response:
             result=json.loads(response.read())
-        if not result.get("id") or not result.get("attachments"):
+        if not result.get("id") or not components_acknowledged(result,payload["attachments"]):
             raise DeliveryError("O Discord não confirmou o anexo. Verifique o canal antes de reenviar.")
         return {"ok":True,"message":"PDF enviado ao Discord."}
     except HTTPError as e:
@@ -147,7 +202,7 @@ def send_training_failure(actor,key,values,opener=urlopen):
              f"**Data e hora do envio:** {datetime.now(TZ).strftime('%d/%m/%Y às %H:%M')}\n"
              "Solicitamos que o aluno retorne para uma nova tentativa do curso.")
     if len(content)>1800:raise ValueError("Parecer muito longo.")
-    req=Request(webhook_url(channel),data=json.dumps({"embeds":[document_embed(content,0xD14B4B,"❌")],"allowed_mentions":{"parse":[]}},ensure_ascii=False).encode(),headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
+    req=Request(webhook_url("SOLICITACOES_CURSOS"),data=json.dumps({"embeds":[document_embed(content,0xD14B4B,"❌")],"allowed_mentions":{"parse":[]}},ensure_ascii=False).encode(),headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
     try:
         with opener(req,timeout=18) as response:result=json.loads(response.read())
         if not result.get("id"):raise DeliveryError("O Discord não confirmou o parecer.")
