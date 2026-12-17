@@ -104,6 +104,8 @@ function categoryIcon(type) {
     pregnant: '<circle cx="13" cy="4.5" r="2"/><path d="M11 8c-2 2-2 5-1 7l-2 6M12 9c4 0 6 3 6 6 0 2-1 4-3 5M11 12c2 1 5 1 7 0M10 15c2 2 5 2 8 1M8 21h9"/>',
     baby: '<path d="M9 5a3 3 0 0 1 6 0M7 9a5 5 0 0 0-2 4v2a7 7 0 0 0 14 0v-2a5 5 0 0 0-2-4M9 14h.01M15 14h.01M10 18c1.2 1 2.8 1 4 0M7 9l-2-2M17 9l2-2"/>',
     graduationCap: '<path d="M2 10l10-5 10 5-10 5-10-5z"/><path d="M6 12v5c3.5 3 8.5 3 12 0v-5M22 10v7"/>',
+    helicopter: '<path d="M4 4h16M12 4v5M8 9h6a6 6 0 0 1 6 6H9a5 5 0 0 1-5-5v-1h4ZM4 10 1 8v5l5 1M14 9v6M8 15l-1 4m9-4 1 4M5 19h14"/>',
+    ambulance: '<path d="M2 5h13v12H2zM15 9h4l3 4v4h-7M6 8v6M3 11h6M16 10v3h5"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
     fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>'
   };
   return `<svg class="category-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[type] || paths.stethoscope}</svg>`;
@@ -118,7 +120,7 @@ function renderSidebar() {
       data-category-index="${index}" aria-current="${index === selectedCategoryIndex ? "page" : "false"}">
       <span class="category-nav-icon">${categoryIcon(category.icon)}</span>
       <span class="category-nav-copy"><span class="category-nav-name">${escapeHTML(category.category)}</span>
-      ${category.courses ? `<small class="category-access">${escapeHTML(category.access)}</small><span class="category-nav-meta">${category.courses.length} curso(s)</span>` : `<span class="category-nav-meta">${category.access ? `${escapeHTML(category.access)} · ` : ""}${count} itens</span>`}</span>
+      <span class="category-nav-meta">${category.courses ? `Apenas instrutores · ${category.courses.length} ${category.courses.length === 1 ? "curso" : "cursos"}` : `${category.access ? `${escapeHTML(category.access)} · ` : ""}${count} itens`}</span></span>
       <span class="category-nav-arrow" aria-hidden="true">›</span>
     </button>`;
   }).join("");
@@ -861,7 +863,7 @@ patientOverlay.addEventListener("click", event => { if (event.target === patient
 /* HP_ADMIN_END */
 
 function trainingCourseCard(course){
-  return `<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}"><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Certificado ou parecer</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
+  return `<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}"><span class="specialty-card-icon">${categoryIcon(course.key === "trainingAero" ? "helicopter" : "ambulance")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Certificado ou parecer</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
 }
 let trainingOverlay=null,trainingBusy=false,trainingFile=null,trainingRevision=0;
 function clearTrainingFile(){
