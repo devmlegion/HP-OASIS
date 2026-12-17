@@ -39,6 +39,8 @@ const data = [
   /* HP_ADMIN_END */
 ];
 
+const hpCourses = typeof HP_COURSES === "undefined" ? [] : HP_COURSES;
+if (hpCourses.length) data.push({category:"Formação e Certificação",icon:"graduationCap",access:"APENAS INSTRUTORES",courses:hpCourses,items:[]});
 const quantities = {};
 let financeSaleBusy = false;
 const catalog = document.getElementById("catalog");
@@ -101,6 +103,7 @@ function categoryIcon(type) {
     brain: '<path d="M12 18V5a3 3 0 0 0-5.8-1A4 4 0 0 0 4 11a4 4 0 0 0 3 7h5ZM12 18V5a3 3 0 0 1 5.8-1A4 4 0 0 1 20 11a4 4 0 0 1-3 7h-5Z"/>',
     pregnant: '<circle cx="13" cy="4.5" r="2"/><path d="M11 8c-2 2-2 5-1 7l-2 6M12 9c4 0 6 3 6 6 0 2-1 4-3 5M11 12c2 1 5 1 7 0M10 15c2 2 5 2 8 1M8 21h9"/>',
     baby: '<path d="M9 5a3 3 0 0 1 6 0M7 9a5 5 0 0 0-2 4v2a7 7 0 0 0 14 0v-2a5 5 0 0 0-2-4M9 14h.01M15 14h.01M10 18c1.2 1 2.8 1 4 0M7 9l-2-2M17 9l2-2"/>',
+    graduationCap: '<path d="M2 10l10-5 10 5-10 5-10-5z"/><path d="M6 12v5c3.5 3 8.5 3 12 0v-5M22 10v7"/>',
     fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>'
   };
   return `<svg class="category-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[type] || paths.stethoscope}</svg>`;
@@ -115,7 +118,7 @@ function renderSidebar() {
       data-category-index="${index}" aria-current="${index === selectedCategoryIndex ? "page" : "false"}">
       <span class="category-nav-icon">${categoryIcon(category.icon)}</span>
       <span class="category-nav-copy"><span class="category-nav-name">${escapeHTML(category.category)}</span>
-      <span class="category-nav-meta">${category.access ? `${escapeHTML(category.access)} · ` : ""}${count} itens</span></span>
+      ${category.courses ? `<small class="category-access">${escapeHTML(category.access)}</small><span class="category-nav-meta">${category.courses.length} curso(s)</span>` : `<span class="category-nav-meta">${category.access ? `${escapeHTML(category.access)} · ` : ""}${count} itens</span>`}</span>
       <span class="category-nav-arrow" aria-hidden="true">›</span>
     </button>`;
   }).join("");
@@ -143,6 +146,10 @@ function renderItem([name, price, tag]) {
 function renderWorkspace() {
   const category = data[selectedCategoryIndex];
   if (!category) return;
+  if (category.courses) {
+    categoryWorkspace.innerHTML = `<div class="workspace-heading"><div><h1>${categoryIcon(category.icon)}${escapeHTML(category.category)}</h1><small class="category-access">APENAS INSTRUTORES</small></div><span class="workspace-count">${category.courses.length} curso(s)</span></div><div class="specialty-grid">${category.courses.map(trainingCourseCard).join("")}</div>`;
+    return;
+  }
 
   const count = category.groups
     ? category.groups.reduce((sum, group) => sum + group.items.length, 0)
@@ -199,7 +206,9 @@ function renderMobileCatalog() {
   categoryWorkspace.classList.add("mobile-catalog");
   categoryWorkspace.innerHTML = data.map((category, index) => {
     let itemsHTML;
-    if (category.groups) {
+    if (category.courses) {
+      itemsHTML=category.courses.map(trainingCourseCard).join("");
+    } else if (category.groups) {
       itemsHTML = category.groups.map(group => `
         <div class="specialty-group">
           <h3 class="specialty-title">${categoryIcon(group.icon)}<span>${escapeHTML(group.title)}</span></h3>
@@ -215,7 +224,7 @@ function renderMobileCatalog() {
       <section class="category">
         <h2 class="category-toggle" data-mobile-category-index="${index}" aria-expanded="false" role="button" tabindex="0">
           <span class="category-heading-name">${categoryIcon(category.icon)}<span class="category-heading-text">${escapeHTML(category.category)}${category.access ? `<small class="category-access">${escapeHTML(category.access)}</small>` : ""}</span></span>
-          <span class="category-count">${itemCount} itens</span>
+          <span class="category-count">${category.courses ? category.courses.length+" curso(s)" : itemCount+" itens"}</span>
         </h2>
         <div class="category-items">${itemsHTML}</div>
       </section>`;
@@ -292,7 +301,16 @@ const vaccinationRows = [
   ["Rotavírus", "2ª Dose"], ["Pentavalente", "3ª Dose"], ["VIP (Poliomielite)", "3ª Dose"], ["Tríplice Viral", "1ª Dose"]
 ];
 
+const clinicalBaseFields = [["Nome do paciente","nome"],["ID do paciente","id"],["Data de nascimento","nascimento","date"],["Data da coleta","data_coleta","date"]];
 const patientDocumentDefinitions = {
+  blood:{title:"Exame de Sangue",kind:"clinical",fields:[...clinicalBaseFields,
+      ["Série Vermelha","serie_vermelha","select",["NORMAL","ALTERADO"]],
+      ["Série Branca","serie_branca","select",["NORMAL","ALTERADO"]],
+      ["Série Plaquetária","serie_plaquetaria","select",["NORMAL","ALTERADO"]]]},
+  urine:{title:"Exame de Urina",kind:"clinical",fields:[...clinicalBaseFields,["Resultado","resultado","select",["POSITIVO","NEGATIVO"]]]},
+  amniocentesis:{title:"Amniocentese",kind:"clinical",fields:[["Nome da gestante","nome"],["ID da gestante","id"],["Nome do pai","nome_pai"],["ID do pai","id_pai"],["Idade gestacional (ex.: 16 semanas)","idade_gestacional"],["Data da coleta","data_coleta","date"],["Sexo fetal","sexo_fetal","select",["Feminino","Masculino"]],["Resultado","resultado","select",["NORMAL","ALTERADO"]]],extraFields:[["Alteração (cromossomo)","alteracao","select",["13","18","21","Sexuais"]],["Observações / Conclusão","observacoes","textarea",125]]},
+  toxoplasmosis:{title:"Toxoplasmose",kind:"clinical",fields:[...clinicalBaseFields,["Material biológico","material","text",null,{value:"Soro"}],["Resultado","resultado","select",["SUSCETÍVEL","IMUNIDADE PREGRESSA","INFECÇÃO AGUDA/RECENTE"]]]},
+  dna:{title:"Teste de DNA",kind:"clinical",fields:[["Nome do suposto pai","nome_pai"],["ID do suposto pai","id_pai"],["Nome da mãe","nome_mae"],["ID da mãe","id_mae"],["Nome da criança","nome"],["ID da criança","id"],["Data de nascimento","nascimento","date"],["Material biológico","material","text",null,{value:"Swab bucal"}],["Data da coleta","data_coleta","date"],["Resultado","resultado","select",["POSITIVO","NEGATIVO"]]]},
   adoption: {
     title: "Laudo Psicológico – Adoção", template: "psicologia-adocao.jpg", validity: null, kind: "psychology",
     fields: [
@@ -336,6 +354,7 @@ function getSelectedPatientDocuments(items = allItems().filter(item => quantityO
   const has = name => names.has(name.toLowerCase());
   const out = [];
   const add = (key,second=false,sourceName="") => out.push({key,definition:patientDocumentDefinitions[key],second,sourceName});
+  for(const [key,label] of [["blood","Exame de Sangue"],["urine","Exame de Urina"],["amniocentesis","Amniocentese"],["toxoplasmosis","Toxoplasmose"],["dna","Teste de DNA"]]) if(has(label))add(key);
   const psychConsult=has("Consulta ( Psicólogo )");
   if (psychConsult) {
     if (has("Laudo Psicológico – Adoção")) add("adoption");
@@ -571,10 +590,20 @@ function openPatientForm(selected = null) {
   document.getElementById("patientFields").innerHTML = fields + validity;
   document.querySelector(".patient-submit-btn").textContent = "Gerar PDF";
   document.getElementById("patientForm").reset();
-  const examDate = document.getElementById("patient-data_exame");
+  const examDate = document.getElementById("patient-data_exame") || document.getElementById("patient-data_coleta");
   if (examDate) {
-    const now = new Date();
-    examDate.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+    if(activePatientDocument.kind==="clinical"){
+      const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(p=>[p.type,p.value]));
+      examDate.value=`${parts.year}-${parts.month}-${parts.day}`;
+    }else{
+      const now = new Date();
+      examDate.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+    }
+  }
+  if (activePatientDocument.key==="amniocentesis"){
+    const result=document.getElementById("patient-resultado"),alteration=document.getElementById("patient-alteracao");
+    const update=()=>{const show=result.value==="ALTERADO";alteration.disabled=!show;alteration.required=show;alteration.closest(".patient-field").hidden=!show;alteration.closest(".patient-field").style.display=show?"":"none";};
+    result.addEventListener("change",update);update();
   }
   if (activePatientDocument.kind === "prenatal") {
     const choice = document.getElementById("patient-carteirinha_gestante");
@@ -760,6 +789,8 @@ function render() {
 }
 
 catalog.addEventListener("click", event => {
+  const courseButton=event.target.closest("[data-training-course]");
+  if(courseButton){openTrainingForm(courseButton.dataset.trainingCourse);return;}
   const actionButton = event.target.closest("[data-action]");
   if (actionButton) {
     if (actionButton.dataset.action === "back-specialties") {
@@ -828,6 +859,77 @@ document.addEventListener("keydown", event => {
 /* HP_ADMIN_BEGIN */
 patientOverlay.addEventListener("click", event => { if (event.target === patientOverlay) closePatientForm(); });
 /* HP_ADMIN_END */
+
+function trainingCourseCard(course){
+  return `<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}"><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Certificado ou parecer</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
+}
+let trainingOverlay=null,trainingBusy=false,trainingFile=null,trainingRevision=0;
+function clearTrainingFile(){
+  if(trainingFile)URL.revokeObjectURL(trainingFile.url);
+  trainingFile=null;
+  trainingOverlay?.querySelector(".training-actions")?.replaceChildren();
+}
+function closeTrainingForm(){
+  if(!trainingOverlay||trainingBusy)return;
+  trainingRevision++;clearTrainingFile();trainingOverlay.remove();trainingOverlay=null;
+  document.body.classList.toggle("modal-open",summaryOverlay.classList.contains("visible")||document.getElementById("patientOverlay")?.classList.contains("visible"));
+}
+function openTrainingForm(key){
+  const course=hpCourses.find(c=>c.key===key);
+  if(!course||trainingBusy)return;
+  closeTrainingForm();
+  const overlay=document.createElement("div");overlay.className="patient-overlay visible";overlay.id="trainingOverlay";
+  overlay.innerHTML=`<section class="patient-modal" role="dialog" aria-modal="true" aria-labelledby="trainingTitle"><header class="patient-modal-header"><div><h2 id="trainingTitle">${escapeHTML(course.title)}</h2><p>Informe o resultado do curso.</p></div><button type="button" class="summary-close" data-training-close aria-label="Fechar formulário">×</button></header>
+  <form class="patient-form"><div class="patient-fields">
+  <div class="patient-field"><label for="training-student">Nome do aluno</label><input id="training-student" name="nome" required maxlength="110"></div>
+  <div class="patient-field"><label for="training-id">ID do aluno</label><input id="training-id" name="id" required maxlength="40"></div>
+  <div class="patient-field"><label for="training-instructor">Nome do instrutor</label><input id="training-instructor" name="medico_nome" required maxlength="100"></div>
+  <div class="patient-field"><label for="training-font">Fonte da assinatura</label><select id="training-font" name="medico_fonte" required><option value="">Selecione</option>${course.fonts.map(f=>`<option value="${escapeHTML(f)}">${escapeHTML(f)}</option>`).join("")}</select></div>
+  <div class="patient-field"><label for="training-result">Resultado</label><select id="training-result" name="resultado" required><option value="">Selecione</option><option>APROVADO</option><option>REPROVADO</option></select></div>
+  <div class="patient-field patient-field-wide training-reason" style="grid-column:1/-1;display:none"><label for="training-reason">Parecer (máximo 500 caracteres)</label><textarea id="training-reason" name="parecer" maxlength="500" rows="3" disabled></textarea></div></div>
+  <div class="training-status" role="status"></div><div class="patient-form-actions"><button type="button" data-training-close class="patient-cancel-btn">Cancelar</button><button type="submit" class="patient-submit-btn">Gerar certificado</button></div><div class="patient-form-actions training-actions"></div></form></section>`;
+  trainingOverlay=overlay;document.body.append(overlay);document.body.classList.add("modal-open");
+  const form=overlay.querySelector("form"),result=form.elements.resultado,reason=form.elements.parecer,submit=form.querySelector("[type=submit]"),status=overlay.querySelector(".training-status"),actions=overlay.querySelector(".training-actions");
+  let sent=false;
+  const update=()=>{const failed=result.value==="REPROVADO";reason.disabled=!failed;reason.required=failed;reason.closest(".training-reason").style.display=failed?"":"none";submit.textContent=failed?"Enviar parecer ao Discord":"Gerar certificado";};
+  update();
+  form.addEventListener("input",()=>{if(trainingBusy)return;sent=false;submit.disabled=false;status.textContent="";clearTrainingFile();update();});
+  overlay.querySelectorAll("[data-training-close]").forEach(b=>b.addEventListener("click",closeTrainingForm));overlay.addEventListener("click",e=>{if(e.target===overlay)closeTrainingForm();});
+  form.addEventListener("submit",async e=>{
+    e.preventDefault();if(trainingBusy||sent||!form.reportValidity())return;
+    clearTrainingFile();const values=Object.fromEntries(new FormData(form).entries()),revision=trainingRevision;
+    trainingBusy=true;submit.disabled=true;status.textContent=values.resultado==="REPROVADO"?"Enviando parecer…":"Gerando certificado…";
+    const fields=[...form.querySelectorAll("input,select,textarea")];fields.forEach(f=>f.disabled=true);
+    try{
+      const response=await fetch("/api/documents/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key,second:false,values})});
+      if(!response.ok)throw new Error((await response.json().catch(()=>({}))).message||"Não foi possível concluir.");
+      if(revision!==trainingRevision)return;
+      if(values.resultado==="REPROVADO"){
+        const r=await response.json();if(!r.ok)throw new Error(r.message||"Envio não confirmado.");sent=true;status.textContent=r.message;return;
+      }
+      const blob=await response.blob();if(blob.type!=="application/pdf")throw new Error("Certificado inválido.");
+      const ticket=response.headers.get("X-HP-PDF-Ticket");if(!ticket)throw new Error("Certificado não autorizado.");
+      trainingFile={blob,ticket,url:URL.createObjectURL(blob)};
+      const link=document.createElement("a");link.className="patient-cancel-btn";link.href=trainingFile.url;link.download=key==="trainingAero"?"certificado-aeromedico.pdf":"certificado-socorrista.pdf";link.textContent="Baixar PDF";
+      const send=document.createElement("button");send.type="button";send.className="patient-submit-btn";send.textContent="Enviar ao Discord";
+      send.addEventListener("click",async()=>{
+        if(trainingBusy||!trainingFile)return;trainingBusy=true;submit.disabled=true;send.disabled=true;fields.forEach(f=>f.disabled=true);status.textContent="Enviando certificado…";
+        try{const r=await fetch("/api/documents/send",{method:"POST",headers:{"Content-Type":"application/pdf","X-HP-PDF-Ticket":trainingFile.ticket},body:trainingFile.blob});const d=await r.json().catch(()=>({}));if(!r.ok||!d.ok)throw new Error(d.message||"Envio não confirmado.");send.textContent="Enviado ao Discord ✓";status.textContent=d.message;sent=true;}
+        catch(error){status.textContent=error.message;send.disabled=false;}
+        finally{trainingBusy=false;fields.forEach(f=>f.disabled=false);update();submit.disabled=sent;}
+      });actions.append(link,send);status.textContent="Certificado gerado.";
+    }catch(error){status.textContent=error.message;}
+    finally{trainingBusy=false;fields.forEach(f=>f.disabled=false);update();submit.disabled=sent;}
+  });
+}
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&trainingOverlay)closeTrainingForm();});
+if(typeof HP_ACCESS_LEVEL!=="undefined"&&HP_ACCESS_LEVEL==="instructor"){
+  document.querySelector(".summary-button").style.display="none";
+  document.querySelector(".trash-btn").style.display="none";
+  document.querySelector(".total-label").textContent="Formação e Certificação";
+  totalElement.style.display="none";
+  document.querySelector(".institutional-notice").style.display="none";
+}
 
 try {
   applyTheme(localStorage.getItem("hospitalSulTheme") || "dark");

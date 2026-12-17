@@ -6,6 +6,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 from http.cookies import SimpleCookie
 from cryptography.fernet import Fernet, InvalidToken
+from specialty_fonts import ENV_ROLES
 
 DISCORD="https://discord.com/api/v10"
 SESSION_COOKIE="__Host-hp_session"
@@ -29,6 +30,7 @@ class Config:
     limited_role_id:str=""
     director_role_id:str=""
     directress_role_id:str=""
+    specialty_role_ids:tuple=()
 
     @classmethod
     def load(cls):
@@ -45,10 +47,11 @@ class Config:
             raise AuthError("ID do cargo FarmáciaHP inválido.",503)
         director=os.environ.get("DISCORD_DIRECTOR_ROLE_ID","").strip()
         directress=os.environ.get("DISCORD_DIRECTRESS_ROLE_ID","").strip()
-        roles=[r for r in (values[4],limited,director,directress) if r]
+        specialties=tuple((k,os.environ.get(env,"").strip()) for k,env in ENV_ROLES.items() if os.environ.get(env,"").strip())
+        roles=[r for r in (values[4],limited,director,directress,*(r for _,r in specialties)) if r]
         if not all(r.isdigit() for r in roles) or len(set(roles))!=len(roles):
             raise AuthError("IDs dos cargos da direção inválidos ou duplicados.",503)
-        return cls(*values,limited_role_id=limited,director_role_id=director,directress_role_id=directress)
+        return cls(*values,limited_role_id=limited,director_role_id=director,directress_role_id=directress,specialty_role_ids=specialties)
 
     @property
     def origin(self):
@@ -149,9 +152,11 @@ def discord_json(path,token=None,form=None,opener=urlopen):
 def verify_membership(config,token,opener=urlopen):
     member=discord_json(f"/users/@me/guilds/{config.guild_id}/member",token=token,opener=opener)
     roles=member.get("roles",[])
+    specialties=[k for k,r in config.specialty_role_ids if r in roles]
     if config.role_id in roles:access="admin"
     elif config.limited_role_id and config.limited_role_id in roles:access="pharmacy"
-    else:raise AuthError("Acesso restrito aos cargos AdministrativoHP e FarmáciaHP.",403)
+    elif set(specialties)&{"aero","soc"}:access="instructor"
+    else:raise AuthError("Acesso restrito aos cargos autorizados do Hospital do Sul.",403)
     user=member.get("user") or discord_json("/users/@me",token=token,opener=opener)
     uid=str(user.get("id") or "")
     if not uid.isdigit():raise AuthError("Identificação do Discord inválida.")
@@ -159,7 +164,8 @@ def verify_membership(config,token,opener=urlopen):
     if access=="admin":
         if config.director_role_id and config.director_role_id in roles:signature_roles.append("director")
         if config.directress_role_id and config.directress_role_id in roles:signature_roles.append("directress")
-    return {"discord_id":uid,"name":str(member.get("nick") or user.get("global_name") or user.get("username") or ("AdministrativoHP" if access=="admin" else "FarmáciaHP")),"access":access,"signature_roles":signature_roles}
+    signature_roles.extend(specialties if access=="admin" else [k for k in specialties if k in ("aero","soc")])
+    return {"discord_id":uid,"name":str(member.get("nick") or user.get("global_name") or user.get("username") or ({"admin":"AdministrativoHP","pharmacy":"FarmáciaHP","instructor":"Instrutor"}[access])),"access":access,"signature_roles":signature_roles}
 
 def callback(config,params,cookie_header,opener=urlopen,now=None):
     clock_override=now
@@ -177,7 +183,7 @@ def callback(config,params,cookie_header,opener=urlopen,now=None):
     expires=now+min(SESSION_SECONDS,int(oauth.get("expires_in",SESSION_SECONDS)))
     checked_at=int(time.time()) if clock_override is None else now
     if expires<=checked_at:raise AuthError("Sessão Discord expirada.")
-    data={"purpose":"session","token":token,"discord_id":actor["discord_id"],"name":actor["name"],"expires":expires,"checked_at":checked_at,"guild_id":config.guild_id,"role_id":config.role_id,"limited_role_id":config.limited_role_id,"director_role_id":config.director_role_id,"directress_role_id":config.directress_role_id,"signature_roles":actor["signature_roles"],"access":actor["access"]}
+    data={"purpose":"session","token":token,"discord_id":actor["discord_id"],"name":actor["name"],"expires":expires,"checked_at":checked_at,"guild_id":config.guild_id,"role_id":config.role_id,"limited_role_id":config.limited_role_id,"director_role_id":config.director_role_id,"directress_role_id":config.directress_role_id,"specialty_role_ids":dict(config.specialty_role_ids),"signature_roles":actor["signature_roles"],"access":actor["access"]}
     return cookie(SESSION_COOKIE,seal(config,data)),cookie(STATE_COOKIE,"",0)
 
 def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None):
@@ -190,10 +196,12 @@ def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None
            and data.get("limited_role_id")==config.limited_role_id
            and data.get("director_role_id")==config.director_role_id
            and data.get("directress_role_id")==config.directress_role_id
+           and data.get("specialty_role_ids",{})==dict(config.specialty_role_ids)
            and isinstance(data.get("signature_roles"),list)
-           and all(r in ("director","directress") for r in data["signature_roles"])
-           and (data.get("access")=="admin" or not data["signature_roles"])
-           and data.get("access") in ("admin","pharmacy")
+           and all(r in ("director","directress",*dict(config.specialty_role_ids)) for r in data["signature_roles"])
+           and (data.get("access")=="admin" or all(r in ("aero","soc") for r in data["signature_roles"]))
+           and data.get("access") in ("admin","pharmacy","instructor")
+           and (data.get("access")!="instructor" or bool(set(data["signature_roles"])&{"aero","soc"}))
            and (data.get("access")!="pharmacy" or bool(config.limited_role_id)))
     actor={"discord_id":data["discord_id"],"name":data["name"],"access":data.get("access"),"signature_roles":data.get("signature_roles",[])}
     if not fresh:
@@ -202,7 +210,7 @@ def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None
         if actor["discord_id"]!=data["discord_id"]:raise AuthError("Sessão inválida.")
         checked=int(time.time()) if clock_override is None else now
         if checked>=data["expires"]:raise AuthError("Sessão expirada ou inválida.")
-        data.update(name=actor["name"],checked_at=checked,guild_id=config.guild_id,role_id=config.role_id,limited_role_id=config.limited_role_id,director_role_id=config.director_role_id,directress_role_id=config.directress_role_id,signature_roles=actor["signature_roles"],access=actor["access"])
+        data.update(name=actor["name"],checked_at=checked,guild_id=config.guild_id,role_id=config.role_id,limited_role_id=config.limited_role_id,director_role_id=config.director_role_id,directress_role_id=config.directress_role_id,specialty_role_ids=dict(config.specialty_role_ids),signature_roles=actor["signature_roles"],access=actor["access"])
         # Renew the signed/encrypted authorization proof, not the session lifetime.
         if renew is not None:renew(cookie(SESSION_COOKIE,seal(config,data)))
     return {**actor,"expires":data["expires"]}

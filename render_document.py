@@ -6,11 +6,11 @@ from io import BytesIO
 import json
 import fitz
 from PIL import Image
+from specialty_fonts import STYLES,font_path
 
 ASSETS = Path(__file__).resolve().parent / "assets" / "pdf"
 MAPS = json.loads((ASSETS / "fields.json").read_text(encoding="utf-8"))
 SECOND = {"adoption", "apprentice", "birth", "vaccination"}
-STYLES = {"Manuscrita": "manuscrita", "Manuscrita forte": "manuscrita_forte", "Cursiva": "cursiva", "Diretor": "diretor", "Diretora": "diretora"}
 TZ = ZoneInfo("America/Sao_Paulo")
 
 def display_date(value):
@@ -54,8 +54,7 @@ def render_document(key, values, second=False, issued=None, reissued=None):
         font_objects={}
         def get_font(style):
             if style not in font_objects:
-                filename={"diretor":"Daenerys.ttf","diretora":"Astone.otf"}.get(style,f"{style}.ttf")
-                path=ASSETS/"fonts"/filename
+                path=font_path(style)
                 fn="hp"+style.replace("_","")
                 page.insert_font(fontname=fn,fontfile=str(path))
                 font_objects[style]=(fn,fitz.Font(fontfile=str(path)))

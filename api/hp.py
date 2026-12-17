@@ -12,7 +12,10 @@ from datetime import datetime
 from history_service import history_action
 from repasse_service import finance_action
 from supabase_repository import RepositoryError,SupabaseRepository
-from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details
+from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details,send_training_failure
+from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES
+from training_documents import COURSES,render_certificate,validate_fields as validate_training
+from specialty_fonts import signature_options as role_signature_options,course_fonts
 
 ROUTES={
     "/painel":"panel","/script.js":"script","/style.css":"style",
@@ -45,7 +48,7 @@ def validate_document_fields(key,values):
 
 def panel_html(source,access):
     if access=="admin":return source
-    if access!="pharmacy":raise AuthError("Acesso não autorizado.",403)
+    if access not in ("pharmacy","instructor"):raise AuthError("Acesso não autorizado.",403)
     # Omit the entire patient interface in the server response, including its actions.
     source,n1=re.subn(r'<div class="summary-patient-action">.*?</div>',"",source,count=1,flags=re.S)
     source,n2=re.subn(r'<div class="patient-overlay" id="patientOverlay".*?</section>\s*</div>',"",source,count=1,flags=re.S)
@@ -53,12 +56,7 @@ def panel_html(source,access):
     return source
 
 def signature_options(actor):
-    options=["Manuscrita","Manuscrita forte","Cursiva"]
-    if actor.get("access")=="admin":
-        roles=actor.get("signature_roles",[])
-        if "director" in roles:options.append("Diretor")
-        if "directress" in roles:options.append("Diretora")
-    return options
+    return role_signature_options(actor.get("access"),actor.get("signature_roles",[]))
 
 def validate_signature_access(values,actor):
     if not isinstance(values,dict):raise ValueError("Dados inválidos.")
@@ -69,18 +67,24 @@ def validate_signature_access(values,actor):
             if value not in allowed:raise PermissionError("Fonte de assinatura não autorizada para seu cargo.")
 
 def panel_script(source,access,signature_roles=()):
-    if access not in ("admin","pharmacy"):raise AuthError("Acesso não autorizado.",403)
-    if access=="pharmacy":
+    if access not in ("admin","pharmacy","instructor"):raise AuthError("Acesso não autorizado.",403)
+    if access in ("pharmacy","instructor"):
         # Never send the restricted prices, catalog or document routines to FarmáciaHP.
         source,item_count=re.subn(r'/\* HP_ADMIN_ITEMS_BEGIN \*/.*?/\* HP_ADMIN_ITEMS_END \*/',"",source,flags=re.S)
         if item_count!=1:raise ValueError("Estrutura dos itens médicos inválida.")
         source,count=re.subn(r'/\* HP_ADMIN_BEGIN \*/.*?/\* HP_ADMIN_END \*/',"",source,flags=re.S)
         if count!=3 or "HP_ADMIN_BEGIN" in source or "HP_ADMIN_END" in source:
             raise ValueError("Estrutura do catálogo inválida.")
-    roles=list(signature_roles) if access=="admin" else []
+    if access=="instructor":
+        source,n=re.subn(r'^const data = \[.*?\n\];',"const data = [];",source,count=1,flags=re.S)
+        if n!=1:raise ValueError("Estrutura do catálogo inválida.")
+        source=source.split("// Financeiro HP: independent",1)[0]
+    roles=list(signature_roles)
+    courses=[{"key":key,"title":title,"fonts":list(course_fonts(key,roles))} for key,title in COURSES.items() if {"trainingAero":"aero","trainingSoc":"soc"}[key] in roles]
     header="const HP_ACCESS_LEVEL = "+json.dumps(access)+";\nconst HP_SIGNATURE_ROLES = "+json.dumps(roles)+";\n"
     if access=="admin":
         header+="const HP_SIGNATURE_OPTIONS = "+json.dumps(signature_options({"access":access,"signature_roles":roles}),ensure_ascii=False)+";\n"
+    header+="const HP_COURSES = "+json.dumps(courses,ensure_ascii=False)+";\n"
     return header+source
 
 class handler(BaseHTTPRequestHandler):
@@ -157,8 +161,12 @@ class handler(BaseHTTPRequestHandler):
             actor=self.current(config)
             if route not in ("pdf","send","vaccination","pregnancy","repasse"):
                 return self.json(404,{"message":"Rota não encontrada."})
-            if route!="repasse" and actor["access"]!="admin":
+            if route in ("vaccination","pregnancy") and actor["access"]!="admin":
                 return self.json(403,{"message":"Operação exclusiva do cargo AdministrativoHP."})
+            if route=="repasse" and actor["access"] not in ("admin","pharmacy"):
+                return self.json(403,{"message":"Operação financeira não autorizada."})
+            if route in ("pdf","send") and actor["access"]!="admin" and not set(actor.get("signature_roles",[]))&{"aero","soc"}:
+                return self.json(403,{"message":"Operação de documentos não autorizada."})
             n=int(self.headers.get("Content-Length","0"))
             if route=="send":
                 if not 0<n<=MAX_PDF_BYTES or self.headers.get("Content-Type","")!="application/pdf":
@@ -179,7 +187,21 @@ class handler(BaseHTTPRequestHandler):
                 key=payload.get("key")
                 second=payload.get("second",False)
                 if not isinstance(second,bool):raise ValueError("Segunda via inválida.")
-                if not isinstance(key,str) or key not in REQUIRED_FIELDS:raise ValueError("Documento inválido.")
+                if not isinstance(key,str):raise ValueError("Documento inválido.")
+                if key in COURSES or key in CLINICAL_TITLES:
+                    if second or set(payload)-{"key","second","values"}:raise ValueError("Emissão inválida.")
+                    issued=datetime.now(TZ)
+                    values=payload.get("values")
+                    if key in COURSES:
+                        values=validate_training(key,values,actor)
+                        if values["resultado"]=="REPROVADO":
+                            return self.json(200,send_training_failure(actor,key,values))
+                        pdf=render_certificate(key,values,actor)
+                    else:pdf=render_clinical(key,values,actor,issued)
+                    ticket=make_ticket(config,actor,key,False,pdf,values,issued)
+                    return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
+                if actor["access"]!="admin":raise PermissionError("Documento exclusivo do cargo AdministrativoHP.")
+                if key not in REQUIRED_FIELDS:raise ValueError("Documento inválido.")
                 if second:
                     if key not in SECOND:raise ValueError("Documento sem segunda via disponível.")
                     # Reprints accept only the lookup identity, never editable document data.

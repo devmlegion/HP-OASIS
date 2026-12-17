@@ -6,6 +6,7 @@ from urllib.request import Request,urlopen
 from urllib.error import HTTPError,URLError
 from datetime import datetime
 from zoneinfo import ZoneInfo
+from specialty_fonts import course_fonts
 
 TZ=ZoneInfo("America/Sao_Paulo")
 
@@ -19,9 +20,17 @@ DOCS={
  "ultra3":("OBSTETRICIA","Ultrassom - 3 meses"),
  "ultra6":("OBSTETRICIA","Ultrassom - 6 meses"),
  "gestante":("OBSTETRICIA","Carteirinha da Gestante"),
- "vaccination":("PEDIATRIA","Carteira de Vacinação")
+ "vaccination":("PEDIATRIA","Carteira de Vacinação"),
+ "blood":("LABORATORIO","Exame de Sangue"),
+ "urine":("LABORATORIO","Exame de Urina"),
+ "amniocentesis":("LABORATORIO","Amniocentese"),
+ "toxoplasmosis":("LABORATORIO","Toxoplasmose"),
+ "dna":("LABORATORIO","Teste de DNA"),
+ "trainingAero":("AEROMEDICO","Certificado de Aeromédico"),
+ "trainingSoc":("SOCORRISTA","Certificado de Socorrista")
 }
 SECOND={"adoption","apprentice","birth","vaccination"}
+TRAINING={"trainingAero","trainingSoc"}
 
 class DeliveryError(Exception):
     pass
@@ -50,14 +59,15 @@ def _plain_text(value):
     value=" ".join(str(value).split())
     return "".join(chr(92)+c if c in (chr(92)+"`*_~|<>[]()") else c for c in value)
 
-def message_content(title,details,sent_at):
+def message_content(title,details,sent_at,training=False):
     fields=("patient","patient_id","doctor")
     if not isinstance(details,dict) or any(not isinstance(details.get(k),str) or not details[k].strip() for k in fields):
         raise ValueError("Gere novamente o PDF para incluir os dados na mensagem.")
     content=(f"**{title}**\n"
-             f"**Paciente:** {_plain_text(details['patient'])}\n"
+             f"**{'Aluno' if training else 'Paciente'}:** {_plain_text(details['patient'])}\n"
              f"**ID:** {_plain_text(details['patient_id'])}\n"
-             f"**Médico responsável:** {_plain_text(details['doctor'])}\n"
+             f"**{'Instrutor responsável' if training else 'Médico responsável'}:** {_plain_text(details['doctor'])}\n"
+             + ("**Resultado:** APROVADO\n" if training else "") +
              f"**Data e hora do envio:** {sent_at.astimezone(TZ).strftime('%d/%m/%Y às %H:%M')}")
     if len(content)>1800:
         raise ValueError("Dados muito longos para a mensagem do Discord.")
@@ -68,7 +78,7 @@ def make_ticket(config,actor,key,second,pdf,values,issued):
     if not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:
         raise ValueError("Documento excede o limite de envio.")
     details=document_details(key,values,issued)
-    message_content(title,details,issued)
+    message_content(title,details,issued,key in TRAINING)
     ticket=seal(config,{"purpose":"pdf_ticket","expires":actor["expires"],"discord_id":actor["discord_id"],"key":key,"second":second,"sha256":hashlib.sha256(pdf).hexdigest(),"details":details})
     if len(ticket)>4096:raise ValueError("Dados muito longos para o envio.")
     return ticket
@@ -78,6 +88,8 @@ def verify_ticket(config,actor,ticket,pdf):
     if data.get("discord_id")!=actor["discord_id"] or not hmac.compare_digest(data.get("sha256",""),hashlib.sha256(pdf).hexdigest()):
         raise AuthError("O arquivo não corresponde ao documento emitido.",403)
     if len(pdf)>MAX_PDF_BYTES or not pdf.startswith(b"%PDF-"):raise ValueError("PDF inválido.")
+    if data["key"] in TRAINING:course_fonts(data["key"],actor.get("signature_roles",[]))
+    elif actor.get("access","admin")!="admin":raise PermissionError("Documento exclusivo do cargo AdministrativoHP.")
     channel,title=route(data["key"],data["second"])
     return channel,title,data.get("details")
 
@@ -94,7 +106,7 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     boundary="hp_"+secrets.token_hex(18)
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
     filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
-    content=message_content(title,details,datetime.now(TZ))
+    content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA"))
     payload={"content":content,"allowed_mentions":{"parse":[]},"attachments":[{"id":0,"filename":filename}]}
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
@@ -114,3 +126,26 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
         raise DeliveryError("O Discord recusou o envio. Verifique as configurações.") from None
     except (URLError,OSError,ValueError):
         raise DeliveryError("O envio não foi confirmado. Verifique o canal antes de reenviar.") from None
+
+
+def send_training_failure(actor,key,values,opener=urlopen):
+    course_fonts(key,actor.get("signature_roles",[]))
+    channel,title=route(key,False)
+    content=(f"**Parecer — {title.replace('Certificado de ', 'Formação de ')}**\n"
+             f"**Aluno:** {_plain_text(values['nome'])}\n"
+             f"**ID:** {_plain_text(values['id'])}\n"
+             f"**Instrutor responsável:** {_plain_text(values['medico_nome'])}\n"
+             f"**Resultado:** REPROVADO\n"
+             f"**Parecer:** {_plain_text(values['parecer'])}\n"
+             f"**Data e hora do envio:** {datetime.now(TZ).strftime('%d/%m/%Y às %H:%M')}\n"
+             "Solicitamos que o aluno retorne para uma nova tentativa do curso.")
+    if len(content)>1800:raise ValueError("Parecer muito longo.")
+    req=Request(webhook_url(channel),data=json.dumps({"content":content,"allowed_mentions":{"parse":[]}},ensure_ascii=False).encode(),headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
+    try:
+        with opener(req,timeout=18) as response:result=json.loads(response.read())
+        if not result.get("id"):raise DeliveryError("O Discord não confirmou o parecer.")
+        return {"ok":True,"message":"Parecer enviado ao Discord."}
+    except HTTPError as e:
+        if e.code==429:raise DeliveryError("O Discord está limitando os envios. Aguarde antes de tentar novamente.") from None
+        raise DeliveryError("O Discord recusou o envio. Verifique as configurações.") from None
+    except (URLError,OSError,ValueError):raise DeliveryError("Envio não confirmado. Verifique o canal antes de reenviar.") from None
