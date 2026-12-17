@@ -1,6 +1,6 @@
 """Discord OAuth2 session management, restricted to the configured guild and role."""
 from dataclasses import dataclass
-import os, json, time, secrets, hashlib, base64, math
+import os, json, time, secrets, hashlib, base64, math, zlib
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -84,6 +84,35 @@ def cookie(name,value,max_age=None):
     result=f"{name}={value}; Path=/; Secure; HttpOnly; SameSite=Lax"
     if max_age is not None:result+=f"; Max-Age={max_age}"
     return result
+
+def cache_member(data,actor):
+    # Only verified Discord membership is cached, never browser-submitted role data.
+    # Compress the role list alone (the OAuth token is not part of the compression).
+    roles=actor.get("_rh_roles")
+    nick=actor.get("_rh_nickname")
+    if not isinstance(roles,list) or any(not isinstance(r,str) for r in roles) or (nick is not None and not isinstance(nick,str)):
+        data.pop("rh_roles_cache",None);data.pop("rh_nickname_cache",None)
+        return
+    data["rh_roles_cache"]=base64.urlsafe_b64encode(zlib.compress(json.dumps(roles,separators=(",",":")).encode())).decode()
+    data["rh_nickname_cache"]=nick
+
+def cached_member(data):
+    if "rh_nickname_cache" not in data or "rh_roles_cache" not in data:return None
+    try:
+        roles=json.loads(zlib.decompress(base64.urlsafe_b64decode(data["rh_roles_cache"])).decode())
+        nick=data["rh_nickname_cache"]
+        if not isinstance(roles,list) or any(not isinstance(r,str) for r in roles) or (nick is not None and not isinstance(nick,str)):return None
+        return {"_rh_nickname":nick,"_rh_roles":roles}
+    except (ValueError,TypeError,zlib.error):return None
+
+def session_cookie(config,data):
+    # Do not make a browser reject login due to an unusually large guild role list.
+    value=cookie(SESSION_COOKIE,seal(config,data))
+    if len(value.encode())>3900:
+        data=dict(data)
+        data.pop("rh_roles_cache",None);data.pop("rh_nickname_cache",None)
+        value=cookie(SESSION_COOKIE,seal(config,data))
+    return value
 
 def authorize(config,now=None):
     now=int(time.time()) if now is None else int(now)
@@ -184,10 +213,11 @@ def callback(config,params,cookie_header,opener=urlopen,now=None):
     checked_at=int(time.time()) if clock_override is None else now
     if expires<=checked_at:raise AuthError("Sessão Discord expirada.")
     data={"purpose":"session","token":token,"discord_id":actor["discord_id"],"name":actor["name"],"expires":expires,"checked_at":checked_at,"guild_id":config.guild_id,"role_id":config.role_id,"limited_role_id":config.limited_role_id,"director_role_id":config.director_role_id,"directress_role_id":config.directress_role_id,"specialty_role_ids":dict(config.specialty_role_ids),"signature_roles":actor["signature_roles"],"access":actor["access"]}
+    cache_member(data,actor)
     # Use the same verified membership response; no extra Discord request at login.
     from rh_identity import synchronize_login
     synchronize_login(actor)
-    return cookie(SESSION_COOKIE,seal(config,data)),cookie(STATE_COOKIE,"",0)
+    return session_cookie(config,data),cookie(STATE_COOKIE,"",0)
 
 def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None,include_member=False):
     clock_override=now
@@ -207,16 +237,20 @@ def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None
            and (data.get("access")!="instructor" or bool(set(data["signature_roles"])&{"aero","soc"}))
            and (data.get("access")!="pharmacy" or bool(config.limited_role_id)))
     actor={"discord_id":data["discord_id"],"name":data["name"],"access":data.get("access"),"signature_roles":data.get("signature_roles",[])}
-    if not fresh or include_member:
+    member=cached_member(data) if fresh and include_member else None
+    if not fresh or (include_member and member is None):
         # Fail closed on an expired authorization: only Discord can renew it.
         actor=verify_membership(config,data["token"],opener)
         if actor["discord_id"]!=data["discord_id"]:raise AuthError("Sessão inválida.")
         checked=int(time.time()) if clock_override is None else now
         if checked>=data["expires"]:raise AuthError("Sessão expirada ou inválida.")
         data.update(name=actor["name"],checked_at=checked,guild_id=config.guild_id,role_id=config.role_id,limited_role_id=config.limited_role_id,director_role_id=config.director_role_id,directress_role_id=config.directress_role_id,specialty_role_ids=dict(config.specialty_role_ids),signature_roles=actor["signature_roles"],access=actor["access"])
+        cache_member(data,actor)
         # Renew the signed/encrypted authorization proof, not the session lifetime.
-        if renew is not None:renew(cookie(SESSION_COOKIE,seal(config,data)))
-    # Only RH server-side callers may read the freshly verified member details.
+        if renew is not None:renew(session_cookie(config,data))
+    elif include_member:
+        actor.update(member)
+    # Only RH server-side callers may read the verified member details (up to five minutes old).
     # The regular session endpoint must never expose the raw role identifiers.
     if not include_member:
         actor={k:v for k,v in actor.items() if k not in ("_rh_nickname","_rh_roles")}
