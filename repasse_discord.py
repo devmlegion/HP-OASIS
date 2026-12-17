@@ -4,7 +4,7 @@ from urllib.request import Request,urlopen
 from urllib.parse import urlsplit,urlunsplit
 from urllib.error import HTTPError,URLError
 from uuid import uuid4
-from discord_documents import webhook_url,_plain_text,DeliveryError
+from discord_documents import webhook_url,_plain_text,DeliveryError,document_embed
 from repasse_pdf import render_receipt,number,money,date
 
 class UncertainDelivery(DeliveryError):pass
@@ -47,7 +47,7 @@ def publish(row,opener=urlopen):
         content+="\n**Motivo:** Encerramento mensal — saldo liberado para regularização."
         if row.get("devolvido_em"):content+="\n**Devolução:** "+date(row["devolvido_em"])
     if row.get("motivo_recusa"):content+="\n**Motivo:** "+safe(row["motivo_recusa"])
-    result=call(url,"PATCH" if mid else "POST",{"content":content,"allowed_mentions":{"parse":[]},"attachments":attachments},files,opener)
+    result=call(url,"PATCH" if mid else "POST",{"content":"","embeds":[document_embed(content)],"allowed_mentions":{"parse":[]},"attachments":attachments},files,opener)
     result_id=str(result.get("id",""))
     if not re.fullmatch(r"\d+",result_id) or (mid and result_id!=str(mid)):raise UncertainDelivery("Discord não confirmou a mensagem.")
     result_names={a.get("filename") for a in result.get("attachments",[])}

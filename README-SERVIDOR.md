@@ -26,3 +26,18 @@
 7. Conferir expiração da sessão, saída e novo login.
 
 Os testes reais de produção dependem da publicação na Vercel e da autorização para utilizar as integrações reais.
+
+## Recursos Humanos — SIS-HUSUL (RP)
+
+O módulo usa o mesmo projeto Supabase e o login Discord existente. Não é necessário outro bot, projeto Vercel ou banco. O RH usa os cargos funcionais já cadastrados em `rh_cargos`, não os cargos técnicos de acesso ao painel.
+
+Variáveis privadas de webhook na Vercel (Production):
+- DISCORD_WEBHOOK_AUSENCIAS — comunicados de ausência.
+- DISCORD_WEBHOOK_RH_FUNCIONAL — admissões, promoções, rebaixamentos, advertências e exonerações.
+- DISCORD_WEBHOOK_AEROMEDICO e DISCORD_WEBHOOK_SOCORRISTA — solicitações, resultados e certificados dos respectivos cursos.
+- DISCORD_WEBHOOK_LABORATORIO — exames clínicos.
+- As variáveis existentes dos documentos, segundas vias e financeiro permanecem.
+
+Não compartilhar os valores dos webhooks, credenciais Discord ou chaves privadas Supabase.
+Os SQLs de entrega e presença em `supabase/rh-*.sql` são referências das migrações aplicadas e devem ser executados somente se ainda não instalados.
+A presença é um sinal do painel aberto, não um controle de ponto ou de atividade no FiveM. Uma mesma conta Discord ocupa uma única linha de presença; o sinal expira em até dois minutos, limitado à sessão de autenticação.

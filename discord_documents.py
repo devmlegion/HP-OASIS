@@ -11,6 +11,7 @@ from specialty_fonts import course_fonts
 TZ=ZoneInfo("America/Sao_Paulo")
 
 MAX_PDF_BYTES=4_000_000
+DOCUMENT_COLOR=0x95A5A6
 DOCS={
  "adoption":("PSICOLOGIA","Laudo Psicológico - Adoção"),
  "weapons":("PSICOLOGIA","Laudo Psicológico - Porte de Armas"),
@@ -73,6 +74,12 @@ def message_content(title,details,sent_at,training=False):
         raise ValueError("Dados muito longos para a mensagem do Discord.")
     return content
 
+def document_embed(content,color=DOCUMENT_COLOR,icon="📄"):
+    """Keep the existing metadata, using the approved native Discord color bar."""
+    heading,_,body=content.partition("\n")
+    return {"title":icon+" "+heading.removeprefix("**").removesuffix("**"),
+            "description":body,"color":color,"footer":{"text":"Hospital do Sul • SIS-HUSUL"}}
+
 def make_ticket(config,actor,key,second,pdf,values,issued):
     _,title=route(key,second)
     if not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:
@@ -107,7 +114,7 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
     filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
     content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA"))
-    payload={"content":content,"allowed_mentions":{"parse":[]},"attachments":[{"id":0,"filename":filename}]}
+    payload={"embeds":[document_embed(content)],"allowed_mentions":{"parse":[]},"attachments":[{"id":0,"filename":filename}]}
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
         +json.dumps(payload,ensure_ascii=False).encode()+b"\r\n"
@@ -140,7 +147,7 @@ def send_training_failure(actor,key,values,opener=urlopen):
              f"**Data e hora do envio:** {datetime.now(TZ).strftime('%d/%m/%Y às %H:%M')}\n"
              "Solicitamos que o aluno retorne para uma nova tentativa do curso.")
     if len(content)>1800:raise ValueError("Parecer muito longo.")
-    req=Request(webhook_url(channel),data=json.dumps({"content":content,"allowed_mentions":{"parse":[]}},ensure_ascii=False).encode(),headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
+    req=Request(webhook_url(channel),data=json.dumps({"embeds":[document_embed(content,0xD14B4B,"❌")],"allowed_mentions":{"parse":[]}},ensure_ascii=False).encode(),headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
     try:
         with opener(req,timeout=18) as response:result=json.loads(response.read())
         if not result.get("id"):raise DeliveryError("O Discord não confirmou o parecer.")

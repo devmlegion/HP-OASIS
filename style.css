@@ -1807,3 +1807,83 @@ body::before { opacity: .025; }
 .training-status:not(:empty){margin:10px 0;line-height:1.4}
 .training-actions:empty{display:none}
 .mobile-catalog .training-course-card{margin-top:8px}
+
+/* Recursos Humanos — isolated, responsive and compatible with both themes. */
+.rh-service-card{width:100%;text-align:left}
+.mobile-catalog .rh-service-card{margin-top:8px}
+.rh-modal{width:min(100%,650px)}
+.rh-absence-form{display:grid;gap:12px}
+.rh-absence-form label{display:grid;gap:6px;margin:0}
+.rh-date-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.rh-absence-form textarea{resize:vertical;min-height:80px}
+.rh-section-title{font-size:16px;margin:22px 0 10px}
+.rh-absence-row p{font-size:13px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.rh-absence-form .primary{justify-self:end}
+@media(max-width:420px){.rh-date-grid{grid-template-columns:1fr}.rh-absence-form .primary{width:100%}}
+.rh-service-card[hidden]{display:none!important}
+[data-rh-access-status]:empty{display:none}
+.rh-course-form{display:grid;gap:12px}
+.rh-course-form label{display:grid;gap:6px;margin:0}
+.rh-course-form input[type="time"]{min-width:0;width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;color-scheme:dark}
+:root[data-theme="light"] .rh-course-form input[type="time"]{color-scheme:light}
+.rh-course-form .primary{justify-self:end}
+.rh-course-row p{font-size:13px;overflow-wrap:anywhere;margin:8px 0}
+@media(max-width:420px){.rh-course-form .primary{width:100%}}
+.rh-course-filter{display:grid!important;gap:6px}
+.rh-course-decision{border-top:1px solid var(--border);padding:10px 0;margin-top:8px}
+.rh-course-decision summary{font-size:13px;font-weight:700;color:var(--accent);cursor:pointer}
+.rh-course-decision form{display:grid;gap:8px;margin:10px 0}
+.rh-course-decision label{display:grid;gap:5px;margin:0}
+.rh-course-decision textarea{resize:vertical}
+/* Read-only RH record. */
+.rh-record-profile strong{margin:0}
+.rh-record-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.rh-record-dates b,.rh-record-dates span{display:block;font-size:13px;overflow-wrap:anywhere}
+.rh-record-metric{margin-bottom:0}
+.rh-record-event p{font-size:13px;margin:6px 0;overflow-wrap:anywhere}
+.rh-record-note{white-space:pre-wrap}
+.rh-orange{color:#eda15c}
+:root[data-theme="light"] .rh-orange{color:#a6500b}
+@media(max-width:380px){.rh-record-dates{grid-template-columns:1fr}}
+/* Keep the individual record compact until the employee requests the history. */
+.rh-record-history{margin-top:16px;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.rh-record-history>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;padding:12px;cursor:pointer;background:var(--surface-light);font-size:14px;font-weight:700}
+.rh-record-history>summary::-webkit-details-marker{display:none}
+.rh-record-history>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.rh-history-toggle{color:var(--accent);font-size:23px;line-height:1;flex:none}
+.rh-history-toggle::before{content:"+"}
+.rh-record-history[open] .rh-history-toggle::before{content:"−"}
+.rh-record-history-body{padding:10px}
+.rh-management-modal{width:min(100%,760px)}
+.rh-management-overlay{z-index:748}
+.rh-record-overlay{z-index:751}
+.rhm-filter{display:grid;gap:10px;margin-top:16px}
+.rhm-filter label{display:grid;gap:5px;margin:0}
+.rhm-filter input[type="search"]{min-width:0;width:100%;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;padding:10px}
+.rhm-filter .primary{justify-self:end}
+.rhm-metrics{grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}
+.rhm-person{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;text-align:left;gap:8px;background:var(--surface-light);color:var(--text);font:inherit;cursor:pointer}
+.rhm-person small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.rhm-person:hover{border-color:var(--accent)}
+.rhm-person:focus-visible{outline:2px solid var(--accent)}
+@media(max-width:420px){.rhm-filter .primary{width:100%}.rhm-person{font-size:12px}}
+.rh-movement-overlay{z-index:752}
+.rh-mov-form{display:grid;gap:10px}
+.rh-mov-form label{display:grid;gap:6px;margin:0}
+.rh-mov-form label[hidden]{display:none!important}
+.rh-mov-form .primary{justify-self:end}
+.rh-mov-form textarea{resize:vertical}
+.rh-mov-body .finance-card p{font-size:13px;margin:7px 0;overflow-wrap:anywhere}
+
+/* Online presence: same cards and compact expandable list as the RH board. */
+.rhm-online-metric{position:relative;text-align:left;font:inherit;color:var(--text);background:var(--surface-light);cursor:pointer;min-width:0}
+.rhm-online-metric .rh-history-toggle{position:absolute;right:9px;bottom:10px;font-size:19px}
+.rhm-online-metric[aria-expanded="true"] .rh-history-toggle::before{content:"−"}
+.rhm-online-metric:focus-visible{outline:2px solid var(--accent)}
+.rhm-online-dot{display:inline-block;width:8px;height:8px;flex:none;border-radius:50%;background:#42bc80}
+:root[data-theme="light"] .rhm-online-dot{background:#18764b}
+.rhm-online-list{margin-top:10px;max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px 12px}
+.rhm-online-list[hidden]{display:none!important}
+.rhm-online-person{display:flex;align-items:center;gap:10px;padding:9px 0;overflow-wrap:anywhere}
+.rhm-online-person+.rhm-online-person{border-top:1px solid var(--border)}
+.rhm-online-person small{display:block;font-size:12px;color:var(--muted);margin-top:3px}

@@ -57,6 +57,14 @@
     {
       "source": "/api/repasse",
       "destination": "/api/hp?_hp=repasse"
+    },
+    {
+      "source": "/api/rh",
+      "destination": "/api/hp?_hp=rh"
+    },
+    {
+      "source": "/api/rh/presence",
+      "destination": "/api/hp?_hp=presence"
     }
   ]
 }

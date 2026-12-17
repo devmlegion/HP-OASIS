@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#080d18">
 <title>Hospital do Sul | OASIS</title>
-<link rel="icon" type="image/png" href="/favicon.png">
 <style>
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#f3f7fc;font-family:system-ui,sans-serif}
 body{display:grid;min-height:100dvh;place-items:center}
@@ -26,11 +25,54 @@ a:focus-visible{outline:3px solid #76c7ff;outline-offset:-5px}
   <p id="message" role="status" hidden></p>
 </a>
 <script>
-document.querySelector("a").addEventListener("click",()=>{
-  try { sessionStorage.setItem("hpSessionStarted","1"); } catch(_) {}
+const startLink = document.querySelector("a");
+const params = new URLSearchParams(location.search);
+const error = params.get("erro");
+const seconds = Number(params.get("aguarde"));
+let retryUntil = 0;
+try {
+  retryUntil = Number(sessionStorage.getItem("hpLoginRetryUntil")) || 0;
+  if (error === "indisponivel" && Number.isFinite(seconds) && seconds > 0) {
+    retryUntil = Math.max(retryUntil, Date.now() + seconds * 1000);
+    sessionStorage.setItem("hpLoginRetryUntil", String(retryUntil));
+  }
+} catch (_) {
+  if (error === "indisponivel" && Number.isFinite(seconds) && seconds > 0) retryUntil = Date.now() + seconds * 1000;
+}
+if (retryUntil > Date.now() && params.has("aguarde")) history.replaceState(null, "", "/?erro=indisponivel");
+const message = document.getElementById("message");
+function displayRetry() {
+  const remaining = Math.max(0, Math.ceil((retryUntil - Date.now()) / 1000));
+  if (remaining > 0) {
+    message.hidden = false;
+    message.textContent = "Discord limitou as solicitações. Aguarde " + remaining + " s antes de tentar novamente.";
+    startLink.setAttribute("aria-disabled", "true");
+  } else {
+    startLink.removeAttribute("aria-disabled");
+    if (retryUntil > 0) {
+      retryUntil = 0;
+      try { sessionStorage.removeItem("hpLoginRetryUntil"); } catch (_) {}
+      message.hidden = false;
+      message.textContent = "Você já pode tentar autenticar novamente.";
+      // Remove the consumed retry parameter so reloads do not restart the countdown.
+      history.replaceState(null, "", "/");
+    } else if (error) {
+      message.hidden = false;
+      message.textContent = error === "indisponivel" ? "Autenticação temporariamente indisponível. Tente novamente." : "Acesso restrito a Servidores Públicos do HP. Clique para autenticar novamente.";
+    }
+  }
+}
+startLink.addEventListener("click", (event) => {
+  if (Date.now() < retryUntil) { event.preventDefault(); return; }
+  try { sessionStorage.setItem("hpSessionStarted", "1"); } catch (_) {}
 });
-const error=new URLSearchParams(location.search).get("erro");
-if(error){const el=document.getElementById("message");el.hidden=false;el.textContent=error==="indisponivel"?"Autenticação temporariamente indisponível. Tente novamente.":"Acesso restrito aos cargos AdministrativoHP e FarmáciaHP. Clique para autenticar novamente.";}
+displayRetry();
+if (retryUntil > Date.now()) {
+  const timer = setInterval(() => {
+    displayRetry();
+    if (!retryUntil) clearInterval(timer);
+  },1000);
+}
 </script>
 </body>
 </html>

@@ -165,7 +165,7 @@ def verify_membership(config,token,opener=urlopen):
         if config.director_role_id and config.director_role_id in roles:signature_roles.append("director")
         if config.directress_role_id and config.directress_role_id in roles:signature_roles.append("directress")
     signature_roles.extend(specialties if access=="admin" else [k for k in specialties if k in ("aero","soc")])
-    return {"discord_id":uid,"name":str(member.get("nick") or user.get("global_name") or user.get("username") or ({"admin":"AdministrativoHP","pharmacy":"FarmáciaHP","instructor":"Instrutor"}[access])),"access":access,"signature_roles":signature_roles}
+    return {"discord_id":uid,"name":str(member.get("nick") or user.get("global_name") or user.get("username") or ({"admin":"AdministrativoHP","pharmacy":"FarmáciaHP","instructor":"Instrutor"}[access])),"access":access,"signature_roles":signature_roles,"_rh_nickname":member.get("nick"),"_rh_roles":list(roles)}
 
 def callback(config,params,cookie_header,opener=urlopen,now=None):
     clock_override=now
@@ -184,9 +184,12 @@ def callback(config,params,cookie_header,opener=urlopen,now=None):
     checked_at=int(time.time()) if clock_override is None else now
     if expires<=checked_at:raise AuthError("Sessão Discord expirada.")
     data={"purpose":"session","token":token,"discord_id":actor["discord_id"],"name":actor["name"],"expires":expires,"checked_at":checked_at,"guild_id":config.guild_id,"role_id":config.role_id,"limited_role_id":config.limited_role_id,"director_role_id":config.director_role_id,"directress_role_id":config.directress_role_id,"specialty_role_ids":dict(config.specialty_role_ids),"signature_roles":actor["signature_roles"],"access":actor["access"]}
+    # Use the same verified membership response; no extra Discord request at login.
+    from rh_identity import synchronize_login
+    synchronize_login(actor)
     return cookie(SESSION_COOKIE,seal(config,data)),cookie(STATE_COOKIE,"",0)
 
-def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None):
+def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None,include_member=False):
     clock_override=now
     now=int(time.time()) if now is None else int(now)
     data=unseal(config,read_cookie(cookie_header,SESSION_COOKIE),"session",now)
@@ -204,7 +207,7 @@ def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None
            and (data.get("access")!="instructor" or bool(set(data["signature_roles"])&{"aero","soc"}))
            and (data.get("access")!="pharmacy" or bool(config.limited_role_id)))
     actor={"discord_id":data["discord_id"],"name":data["name"],"access":data.get("access"),"signature_roles":data.get("signature_roles",[])}
-    if not fresh:
+    if not fresh or include_member:
         # Fail closed on an expired authorization: only Discord can renew it.
         actor=verify_membership(config,data["token"],opener)
         if actor["discord_id"]!=data["discord_id"]:raise AuthError("Sessão inválida.")
@@ -213,4 +216,8 @@ def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None
         data.update(name=actor["name"],checked_at=checked,guild_id=config.guild_id,role_id=config.role_id,limited_role_id=config.limited_role_id,director_role_id=config.director_role_id,directress_role_id=config.directress_role_id,specialty_role_ids=dict(config.specialty_role_ids),signature_roles=actor["signature_roles"],access=actor["access"])
         # Renew the signed/encrypted authorization proof, not the session lifetime.
         if renew is not None:renew(cookie(SESSION_COOKIE,seal(config,data)))
+    # Only RH server-side callers may read the freshly verified member details.
+    # The regular session endpoint must never expose the raw role identifiers.
+    if not include_member:
+        actor={k:v for k,v in actor.items() if k not in ("_rh_nickname","_rh_roles")}
     return {**actor,"expires":data["expires"]}

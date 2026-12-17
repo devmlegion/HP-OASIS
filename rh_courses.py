@@ -1,0 +1,264 @@
+"""Employee training requests using the already approved RH database functions."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from uuid import UUID
+import re
+
+from rh_identity import synchronize,public_identity
+from supabase_repository import SupabaseRepository,RepositoryError
+from discord_documents import _plain_text,webhook_url,DeliveryError,DOCUMENT_COLOR
+from rh_course_delivery import deliver,publish
+from specialty_fonts import course_fonts
+from training_documents import render_certificate
+
+TZ=ZoneInfo("America/Sao_Paulo")
+COURSES={"aeromedico":("Formação de Aeromédico","AEROMEDICO"),"socorrista":("Formação de Socorrista","SOCORRISTA")}
+SELECT="id,funcionario_discord_id,funcionario_nome,funcionario_id_cidade,funcionario_cargo,curso_codigo,pretendido_em,agendado_em,proposto_em,situacao,instrutor_discord_id,instrutor_nome,observacao,finalizado_em,certificado_emitido_em,certificado_fonte,discord_mensagem_id,discord_publicado_em,discord_envio_token,discord_entrega_incerta,registrado_em,atualizado_em"
+STATES={"pendente":"Pendente","agendado":"Agendado","reagendamento":"Reagendamento proposto","aprovado":"Aprovado","reprovado":"Reprovado","recusado":"Recusado","cancelado":"Cancelado"}
+PAGE=20
+
+def local_datetime(value):
+    if not isinstance(value,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}",value):
+        raise ValueError("Informe a data e o horário.")
+    try:return datetime.fromisoformat(value).replace(tzinfo=TZ)
+    except ValueError:raise ValueError("Data ou horário inválido.") from None
+
+def identifier(value):
+    try:return str(UUID(str(value)))
+    except (ValueError,TypeError,AttributeError):raise ValueError("Identificador da solicitação inválido.") from None
+
+def single(value,uid):
+    if isinstance(value,list):value=value[0] if len(value)==1 else None
+    if not isinstance(value,dict) or value.get("funcionario_discord_id")!=uid:
+        raise RepositoryError("Não foi possível confirmar a solicitação.")
+    return value
+
+def instant(value):
+    if not value:return None
+    d=datetime.fromisoformat(value.replace("Z","+00:00"))
+    if d.tzinfo is None:raise RepositoryError("Data do curso inválida.")
+    return d
+
+def public_course(row,current=None,actor=None,instructor=False):
+    code=row["curso_codigo"]
+    if code not in COURSES or row["situacao"] not in STATES:
+        raise RepositoryError("Solicitação de curso inválida.")
+    result={k:row.get(k) for k in ("id","curso_codigo","pretendido_em","agendado_em","proposto_em","situacao","instrutor_nome","observacao","finalizado_em","certificado_emitido_em","registrado_em")} | {
+        "curso":COURSES[code][0],"situacao_texto":STATES[row["situacao"]],"discord_publicado":bool(row.get("discord_publicado_em")),"discord_entrega_incerta":bool(row.get("discord_entrega_incerta"))}
+    now=current or datetime.now(TZ)
+    state=row["situacao"];scheduled=instant(row.get("agendado_em"))
+    result["pode_publicar"]=not result["discord_publicado"] and not result["discord_entrega_incerta"] and not row.get("certificado_emitido_em")
+    result["pode_responder"]=(state=="reagendamento")
+    result["pode_cancelar"]=state in ("pendente","reagendamento","agendado") and not (state=="agendado" and scheduled and scheduled<=now)
+    if instructor:
+        uid=actor["discord_id"]
+        owner=row.get("instrutor_discord_id")
+        can_act=row["funcionario_discord_id"]!=uid and (not owner or owner==uid)
+        result.update(funcionario_nome=row["funcionario_nome"],funcionario_id_cidade=row["funcionario_id_cidade"],
+            funcionario_cargo=row["funcionario_cargo"],pode_confirmar=can_act and state=="pendente" and instant(row["pretendido_em"])>now,
+            pode_reagendar=can_act and state in ("pendente","agendado","reagendamento"),
+            pode_recusar=can_act and state in ("pendente","agendado","reagendamento"),
+            pode_concluir=can_act and owner==uid and state=="agendado" and scheduled is not None and scheduled<=now,
+            pode_emitir=can_act and owner==uid and state=="aprovado",
+            pode_publicar=can_act and not result["discord_publicado"] and not result["discord_entrega_incerta"] and (not row.get("certificado_emitido_em") or owner==uid),
+            certificado_fonte=row.get("certificado_fonte"),
+            fontes=list(course_fonts(document_key(code),actor.get("signature_roles",[]))) if can_act and owner==uid and state=="aprovado" else [])
+    return result
+
+
+def document_key(code):
+    return {"aeromedico":"trainingAero","socorrista":"trainingSoc"}[code]
+
+def certificate_values(row, font):
+    return {"nome":row["funcionario_nome"],"id":row["funcionario_id_cidade"],
+            "medico_nome":row["instrutor_nome"],"medico_fonte":font,"resultado":"APROVADO"}
+
+def course_embed(row):
+    """Discord-native wording, in the approved blue scheme for a new request."""
+    code=row["curso_codigo"]
+    start=datetime.fromisoformat(row["pretendido_em"].replace("Z","+00:00")).astimezone(TZ)
+    payload={"embeds":[{"title":"🎓 SOLICITAÇÃO DE CURSO","color":0x3983C9,
+        "fields":[
+            {"name":"👤 Funcionário","value":_plain_text(row["funcionario_nome"]),"inline":True},
+            {"name":"🪪 ID","value":_plain_text(row["funcionario_id_cidade"]),"inline":True},
+            {"name":"🏥 Cargo","value":_plain_text(row["funcionario_cargo"]),"inline":False},
+            {"name":"🎓 Curso","value":COURSES[code][0],"inline":False},
+            {"name":"📅 Data pretendida","value":start.strftime("%d/%m/%Y"),"inline":True},
+            {"name":"🕒 Horário","value":start.strftime("%H:%M"),"inline":True},
+            {"name":"Situação","value":STATES[row["situacao"]].upper(),"inline":False}],
+        "footer":{"text":"Hospital do Sul • SIS-HUSUL"}}],"allowed_mentions":{"parse":[]}}
+    e=payload["embeds"][0]
+    state=row["situacao"]
+    e["color"]=0xD14B4B if state in ("reprovado","recusado","cancelado") else 0x36A269 if state=="aprovado" else 0x3983C9
+    e["title"]={"aprovado":"✅ CURSO APROVADO","reprovado":"❌ CURSO REPROVADO","agendado":"📅 CURSO AGENDADO","reagendamento":"📅 REAGENDAMENTO PROPOSTO","recusado":"❌ SOLICITAÇÃO RECUSADA","cancelado":"❌ SOLICITAÇÃO CANCELADA"}.get(state,e["title"])
+    for field,label in (("agendado_em","📅 Agendado"),("proposto_em","📅 Novo horário proposto")):
+        if row.get(field):e["fields"].append({"name":label,"value":instant(row[field]).astimezone(TZ).strftime("%d/%m/%Y às %H:%M"),"inline":False})
+    if row.get("instrutor_nome"):e["fields"].append({"name":"👤 Instrutor responsável","value":_plain_text(row["instrutor_nome"]),"inline":False})
+    if row.get("observacao"):e["fields"].append({"name":"📝 Parecer / observação","value":_plain_text(row["observacao"]),"inline":False})
+    if state=="reprovado":e["description"]="Solicitamos que o aluno retorne para uma nova tentativa do curso."
+    if state=="aprovado" and row.get("certificado_emitido_em"):
+        payload["embeds"].append({"title":"📄 Certificado emitido","color":DOCUMENT_COLOR,"description":COURSES[code][0],"footer":{"text":"Hospital do Sul • SIS-HUSUL"}})
+    return COURSES[code][1],payload
+
+def notify(repo,row,actor):
+    try:url=webhook_url(COURSES[row["curso_codigo"]][1])
+    except DeliveryError:return row,"Registro salvo. Webhook do curso não configurado."
+    def publisher(snapshot,payload):
+        pdf=None
+        if snapshot.get("certificado_emitido_em"):
+            if snapshot["situacao"]!="aprovado" or snapshot.get("instrutor_discord_id")!=actor["discord_id"]:
+                raise DeliveryError("O instrutor responsável deve publicar o certificado.")
+            try:pdf=render_certificate(document_key(snapshot["curso_codigo"]),certificate_values(snapshot,snapshot["certificado_fonte"]),actor)
+            except Exception:raise DeliveryError("Não foi possível preparar o certificado.") from None
+        return publish(snapshot,payload,url=url,pdf=pdf)
+    return deliver(repo,row,lambda r:course_embed(r)[1],publisher=publisher)
+
+
+def courses_action(payload,actor,repo=None,current=None):
+    allowed={"course_list":{"action","offset"},"course_request":{"action","curso","pretendido","chave"},
+        "course_response":{"action","id","acao"},
+        "course_publish":{"action","id"},
+        "course_certificate":{"action","id","fonte"},
+        "course_instructor_list":{"action","offset","curso"},
+        "course_analyze":{"action","id","acao","novo_horario","observacao"},
+        "course_complete":{"action","id","resultado","observacao"}}
+    action=payload.get("action")
+    if not isinstance(action,str) or action not in allowed or set(payload)-allowed[action]:
+        raise ValueError("Operação de curso inválida.")
+    repo=repo or SupabaseRepository()
+    identity=public_identity(synchronize(actor,repo),actor)
+    if action=="course_certificate":
+        return course_certificate(payload,actor,identity,repo)
+    if action=="course_publish":
+        sid=identifier(payload.get("id"))
+        rows=repo._request("rh_solicitacoes_cursos",{"id":"eq."+sid,"select":SELECT,"limit":1})
+        if not isinstance(rows,list) or len(rows)!=1:raise PermissionError("Solicitação não autorizada.")
+        row=rows[0];perms=identity["permissoes"]
+        if row.get("id")!=sid:raise PermissionError("Solicitação não autorizada.")
+        own=perms["solicitar_cursos"] and row["funcionario_discord_id"]==actor["discord_id"]
+        instructor=row["curso_codigo"] in perms["instrutor_cursos"] and row.get("instrutor_discord_id") in (None,actor["discord_id"])
+        if not (own or instructor) or (row.get("certificado_emitido_em") and not (instructor and row.get("instrutor_discord_id")==actor["discord_id"])):
+            raise PermissionError("Publicação não autorizada.")
+        row,message=notify(repo,row,actor)
+        return {"ok":True,"message":message,"row":public_course(row,current)}
+    if action in ("course_instructor_list","course_analyze","course_complete"):
+        return instructor_action(payload,actor,identity,repo,current or datetime.now(TZ))
+    if not identity["permissoes"]["solicitar_cursos"]:
+        raise PermissionError("Seu cadastro funcional não permite solicitar cursos.")
+    uid=actor["discord_id"]
+    current=current or datetime.now(TZ)
+    if action=="course_response":
+        decision=payload.get("acao")
+        if decision not in ("aceitar","recusar_horario","cancelar"):
+            raise ValueError("Resposta inválida.")
+        row=single(repo._request("rpc/hp_rh_responder_curso",payload={
+            "p_discord_id":uid,"p_solicitacao_id":identifier(payload.get("id")),"p_acao":decision}),uid)
+        row,message=notify(repo,row,actor)
+        return {"ok":True,"row":public_course(row,current),"message":message}
+    courses=repo._request("rh_cursos",{"ativo":"eq.true","select":"codigo,nome,documento_codigo","order":"nome.asc"})
+    if not isinstance(courses,list):raise RepositoryError("Não foi possível consultar os cursos.")
+    # Only the two approved courses may leave this interface.
+    available=[{"codigo":r["codigo"],"nome":COURSES[r["codigo"]][0]} for r in courses if r.get("codigo") in COURSES]
+    if action=="course_list":
+        offset=payload.get("offset",0)
+        if type(offset) is not int or not 0<=offset<=1000000:raise ValueError("Página inválida.")
+        rows=repo._request("rh_solicitacoes_cursos",{"funcionario_discord_id":"eq."+uid,"select":SELECT,
+            "order":"registrado_em.desc,id.desc","limit":PAGE+1,"offset":offset})
+        if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=uid for r in rows):
+            raise RepositoryError("Não foi possível confirmar as solicitações.")
+        return {"identity":identity,"cursos":available,"hoje":current.astimezone(TZ).date().isoformat(),
+            "rows":[public_course(r,current) for r in rows[:PAGE]],"next_offset":offset+PAGE if len(rows)>PAGE else None}
+    code=payload.get("curso")
+    if not isinstance(code,str) or code not in {r["codigo"] for r in available}:
+        raise ValueError("Curso indisponível.")
+    requested=local_datetime(payload.get("pretendido"))
+    if requested<=current:raise ValueError("Selecione data e horário futuros.")
+    row=single(repo._request("rpc/hp_rh_solicitar_curso",payload={"p_discord_id":uid,"p_curso":code,
+        "p_pretendido_em":requested.isoformat(),"p_chave":identifier(payload.get("chave"))}),uid)
+    row,message=notify(repo,row,actor)
+    return {"ok":True,"row":public_course(row,current),"message":message}
+
+def observation(value,required=False):
+    if value is None:value=""
+    if not isinstance(value,str) or len(value.strip())>500 or (required and not value.strip()):
+        raise ValueError("Informe uma observação válida de até 500 caracteres.")
+    return value.strip() or None
+
+def instructor_action(payload,actor,identity,repo,current):
+    authorized=sorted(c for c in identity["permissoes"]["instrutor_cursos"] if c in COURSES)
+    if not authorized:raise PermissionError("Acesso exclusivo aos instrutores autorizados.")
+    action=payload["action"];uid=actor["discord_id"]
+    if action=="course_instructor_list":
+        offset=payload.get("offset",0);code=payload.get("curso")
+        if type(offset) is not int or not 0<=offset<=1000000:raise ValueError("Página inválida.")
+        if code and code not in authorized:raise PermissionError("Curso não autorizado.")
+        selection=[code] if code else authorized
+        rows=repo._request("rh_solicitacoes_cursos",{"curso_codigo":"in.("+",".join(selection)+")",
+            "select":SELECT,"order":"registrado_em.desc,id.desc","offset":offset,"limit":PAGE+1})
+        if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection for r in rows):
+            raise RepositoryError("Não foi possível confirmar as solicitações do curso.")
+        return {"identity":identity,"cursos":[{"codigo":c,"nome":COURSES[c][0]} for c in authorized],
+            "hoje":current.astimezone(TZ).date().isoformat(),"rows":[public_course(r,current,actor,True) for r in rows[:PAGE]],
+            "next_offset":offset+PAGE if len(rows)>PAGE else None}
+    sid=identifier(payload.get("id"))
+    # Recheck the target on the server before calling the transactional RPC. The
+    # database also locks and checks ownership, states, and authorized courses.
+    rows=repo._request("rh_solicitacoes_cursos",{"id":"eq."+sid,"curso_codigo":"in.("+",".join(authorized)+")","select":SELECT,"limit":1})
+    if not isinstance(rows,list) or len(rows)!=1 or rows[0].get("id")!=sid or rows[0].get("curso_codigo") not in authorized:
+        raise PermissionError("Solicitação não autorizada.")
+    row=rows[0]
+    if row["funcionario_discord_id"]==uid or row.get("instrutor_discord_id") not in (None,uid):
+        raise PermissionError("Solicitação própria ou vinculada a outro instrutor.")
+    options=public_course(row,current,actor,True)
+    args={"p_solicitacao_id":sid,"p_instrutor":uid,"p_cursos_autorizados":authorized}
+    if action=="course_analyze":
+        decision=payload.get("acao")
+        flags={"confirmar":"pode_confirmar","reagendar":"pode_reagendar","recusar":"pode_recusar"}
+        if not isinstance(decision,str) or decision not in flags or not options[flags[decision]]:
+            raise ValueError("Ação indisponível para esta solicitação.")
+        proposed=None
+        if decision=="reagendar":
+            proposed=local_datetime(payload.get("novo_horario"))
+            if proposed<=current:raise ValueError("O novo horário precisa estar no futuro.")
+        elif payload.get("novo_horario"):
+            raise ValueError("Novo horário somente para reagendamento.")
+        result=repo._request("rpc/hp_rh_analisar_curso",payload={**args,"p_acao":decision,
+            "p_novo_horario":proposed.isoformat() if proposed else None,
+            "p_observacao":observation(payload.get("observacao"),decision=="recusar")})
+    else:
+        decision=payload.get("resultado")
+        if decision not in ("aprovado","reprovado") or not options["pode_concluir"]:
+            raise ValueError("Conclusão indisponível para esta solicitação.")
+        result=repo._request("rpc/hp_rh_concluir_curso",payload={**args,"p_resultado":decision,
+            "p_observacao":observation(payload.get("observacao"),decision=="reprovado")})
+    result=single(result,row["funcionario_discord_id"])
+    if result.get("id")!=sid:raise RepositoryError("Não foi possível confirmar a operação.")
+    result,msg=notify(repo,result,actor)
+    if action=="course_complete" and decision=="aprovado":
+        msg+=" Certificado pendente de emissão."
+    return {"ok":True,"row":public_course(result,current,actor,True),"message":msg}
+
+def course_certificate(payload,actor,identity,repo):
+    sid=identifier(payload.get("id"))
+    authorized=sorted(c for c in identity["permissoes"]["instrutor_cursos"] if c in COURSES)
+    if not authorized:raise PermissionError("Acesso exclusivo aos instrutores autorizados.")
+    uid=actor["discord_id"]
+    rows=repo._request("rh_solicitacoes_cursos",{"id":"eq."+sid,"curso_codigo":"in.("+",".join(authorized)+")","select":SELECT,"limit":1})
+    if not isinstance(rows,list) or len(rows)!=1:raise PermissionError("Certificado não autorizado.")
+    row=rows[0];code=row.get("curso_codigo")
+    if row.get("id")!=sid or code not in authorized or row.get("situacao")!="aprovado" or row.get("instrutor_discord_id")!=uid:
+        raise PermissionError("Certificado exclusivo do instrutor responsável por aluno aprovado.")
+    key=document_key(code)
+    font=payload.get("fonte")
+    if font not in course_fonts(key,actor.get("signature_roles",[])):
+        raise PermissionError("Fonte não autorizada para este curso.")
+    if row.get("certificado_fonte") and row["certificado_fonte"]!=font:
+        raise ValueError("Use a fonte da emissão original.")
+    pdf=render_certificate(key,certificate_values(row,font),actor)
+    # Only mark issuance after the existing renderer returned a valid PDF.
+    if not isinstance(pdf,bytes) or not pdf.startswith(b"%PDF-"):raise ValueError("Certificado não gerado.")
+    saved=repo._request("rpc/hp_rh_curso_certificado",payload={"p_id":sid,"p_instrutor":uid,"p_cursos":authorized,"p_fonte":font})
+    confirmed=single(saved,row["funcionario_discord_id"])
+    if confirmed.get("id")!=sid or not confirmed.get("certificado_emitido_em") or confirmed.get("certificado_fonte")!=font:
+        raise RepositoryError("Não foi possível confirmar a emissão.")
+    return pdf

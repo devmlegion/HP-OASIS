@@ -16,13 +16,19 @@ from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,d
 from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES
 from training_documents import COURSES,render_certificate,validate_fields as validate_training
 from specialty_fonts import signature_options as role_signature_options,course_fonts
+from rh_identity import synchronize as rh_synchronize, public_identity as rh_public_identity
+from rh_absences import absence_action
+from rh_courses import courses_action
+from rh_records import record_action,staff_board
+from rh_movements import movement_action
+from rh_presence import presence_action,grant as presence_grant,authorize as presence_authorize
 
 ROUTES={
     "/painel":"panel","/script.js":"script","/style.css":"style",
     "/api/auth/login":"login","/api/auth/callback":"callback",
     "/api/auth/session":"session","/api/auth/logout":"logout",
     "/api/documents/generate":"pdf","/api/documents/send":"send","/api/records/vaccination":"vaccination",
-    "/api/records/pregnancy":"pregnancy","/api/repasse":"repasse"
+    "/api/records/pregnancy":"pregnancy","/api/repasse":"repasse","/api/rh":"rh","/api/rh/presence":"presence"
 }
 # Match the required fields in the panel; clients cannot bypass them with a direct API call.
 REQUIRED_FIELDS={
@@ -123,6 +129,10 @@ class handler(BaseHTTPRequestHandler):
         self._renewed_session_cookie=None
         return session(config,self.headers.get("Cookie",""),recheck=recheck,
                        renew=lambda value:setattr(self,"_renewed_session_cookie",value))
+    def current_rh(self,config):
+        self._renewed_session_cookie=None
+        return session(config,self.headers.get("Cookie",""),include_member=True,
+                       renew=lambda value:setattr(self,"_renewed_session_cookie",value))
     def do_GET(self):
         route,params=self.route()
         try:
@@ -158,8 +168,8 @@ class handler(BaseHTTPRequestHandler):
                 return self.json(403,{"message":"Origem da solicitação não autorizada."})
             if route=="logout":
                 return self.json(200,{"ok":True},[cookie(SESSION_COOKIE,"",0)])
-            actor=self.current(config)
-            if route not in ("pdf","send","vaccination","pregnancy","repasse"):
+            actor=self.current_rh(config) if route=="rh" else self.current(config)
+            if route not in ("pdf","send","vaccination","pregnancy","repasse","rh","presence"):
                 return self.json(404,{"message":"Rota não encontrada."})
             if route in ("vaccination","pregnancy") and actor["access"]!="admin":
                 return self.json(403,{"message":"Operação exclusiva do cargo AdministrativoHP."})
@@ -179,6 +189,27 @@ class handler(BaseHTTPRequestHandler):
                 raise ValueError("Formato de dados inválido.")
             payload=json.loads(self.rfile.read(n))
             if not isinstance(payload,dict):raise ValueError("Dados inválidos.")
+            if route=="presence":
+                return self.json(200,presence_action(config,payload,actor))
+            if route=="rh":
+                if payload=={"action":"identity"}:
+                    row=rh_synchronize(actor)
+                    return self.json(200,rh_public_identity(row,actor))
+                if payload.get("action") in ("absence_list","absence_register","absence_update","absence_publish"):
+                    return self.json(200,absence_action(payload,actor))
+                if payload.get("action") in ("course_list","course_request","course_response","course_instructor_list","course_analyze","course_complete","course_certificate","course_publish"):
+                    result=courses_action(payload,actor)
+                    if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
+                    return self.json(200,result)
+                if payload.get("action") in ("my_record","staff_record"):
+                    return self.json(200,record_action(payload,actor))
+                if payload.get("action")=="staff_board":
+                    return self.json(200,{**staff_board(payload,actor),"presence_grant":presence_grant(config,actor)})
+                if payload=={"action":"presence_authorize"}:
+                    return self.json(200,presence_authorize(config,actor))
+                if payload.get("action") in ("movement_context","movement_register","movement_confirm","movement_publish"):
+                    return self.json(200,movement_action(config,payload,actor))
+                raise ValueError("Operação de RH inválida.")
             if route=="repasse":
                 result=finance_action(payload,actor)
                 if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
