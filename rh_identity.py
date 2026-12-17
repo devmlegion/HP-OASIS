@@ -1,4 +1,6 @@
 """Server-side identity for the fictional hospital's RH module."""
+import json
+import os
 import re
 from urllib.request import urlopen
 from supabase_repository import SupabaseRepository, RepositoryError
@@ -15,22 +17,65 @@ ROLE_NAMES = {
 }
 MANAGERS = {"diretor", "diretora", "medico_administrativo"}
 
+DIRECTION_IDENTITIES = (
+    ("DISCORD_DIRECTOR_ROLE_ID", "RH_DIRETOR_IDENTIDADE"),
+    ("DISCORD_DIRECTRESS_ROLE_ID", "RH_DIRETORA_IDENTIDADE"),
+)
+
+
+def direction_identity(uid, roles):
+    """A private account binding never grants a role or access by itself."""
+    matches = []
+    for role_env, identity_env in DIRECTION_IDENTITIES:
+        role_id = os.environ.get(role_env, "").strip()
+        if not re.fullmatch(r"[0-9]{17,20}", role_id) or role_id not in roles:
+            continue
+        try:
+            config = json.loads(os.environ.get(identity_env, ""))
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(config, dict) or config.get("discord_id") != uid:
+            continue
+        city_id = config.get("id_cidade")
+        name = config.get("nome")
+        if (not isinstance(city_id, str) or not re.fullmatch(r"[0-9]{1,30}", city_id)
+                or not isinstance(name, str) or not 0 < len(name.strip()) <= 100
+                or any(ord(c) < 32 for c in name)):
+            raise ValueError("A identificação funcional da direção precisa ser revisada.")
+        matches.append((name.strip(), city_id))
+    if len(matches) > 1:
+        raise ValueError("A identificação funcional da direção está duplicada.")
+    return matches[0] if matches else None
+
+
 def member_fields(actor):
-    """Accept only a freshly verified guild member, never a browser-provided identity."""
+    """Use only server-verified membership and private direction configuration."""
     uid = str(actor.get("discord_id", ""))
     nick = actor.get("_rh_nickname")
     roles = actor.get("_rh_roles")
     if not re.fullmatch(r"[0-9]{17,20}", uid) or not isinstance(roles, list):
         raise PermissionError("Não foi possível confirmar sua identidade funcional no Discord.")
-    if not isinstance(nick, str) or len(nick) > 120 or "|" not in nick:
-        raise ValueError("Seu apelido no Discord precisa terminar com | e o ID da cidade.")
-    name, city_id = (v.strip() for v in nick.rsplit("|", 1))
-    # Do not drop the first word of a name that has no rank tag.
-    name = re.sub(r"^\[[^\]]+\]\s*", "", name, count=1).strip()
-    if not name or len(name) > 100 or not re.fullmatch(r"[0-9]{1,30}", city_id):
-        raise ValueError("Confira o nome e o ID da cidade no seu apelido do Discord.")
     if any(not isinstance(r, str) or not re.fullmatch(r"[0-9]{17,20}", r) for r in roles):
         raise PermissionError("Não foi possível confirmar seus cargos no Discord.")
+
+    registered = direction_identity(uid, roles)
+    if registered is not None:
+        name, city_id = registered
+        # Keep the real Discord nickname separately from the registered RP identity.
+        # A member without a server nickname uses the verified Discord display name.
+        if not isinstance(nick, str) or not nick.strip() or len(nick) > 120:
+            nick = actor.get("name")
+        if not isinstance(nick, str) or not nick.strip() or len(nick) > 120:
+            raise ValueError("Não foi possível confirmar o apelido da direção no Discord.")
+    else:
+        if not isinstance(nick, str) or len(nick) > 120 or "|" not in nick:
+            raise ValueError("Seu apelido no Discord precisa terminar com | e o ID da cidade.")
+        name, city_id = (v.strip() for v in nick.rsplit("|", 1))
+        # Do not drop the first word of a name that has no rank tag.
+        name = re.sub(r"^\[[^\]]+\]\s*", "", name, count=1).strip()
+        if not name or len(name) > 100 or not re.fullmatch(r"[0-9]{1,30}", city_id):
+            raise ValueError("Confira o nome e o ID da cidade no seu apelido do Discord.")
+
     return {"p_discord_id": uid, "p_id_cidade": city_id, "p_nome": name,
             "p_apelido": nick, "p_cargos_discord": list(dict.fromkeys(roles))}
 
