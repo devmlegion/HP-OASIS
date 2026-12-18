@@ -236,6 +236,42 @@ def notify(repo,row,actor,certificate=False):
     return deliver(repo,row,lambda r:course_embed(r)[1],publisher=publisher)
 
 
+BLOCKING_STATES=("pendente","agendado","reagendamento","aprovado")
+
+def course_availability(repo,uid,codes):
+    if not codes:return {}
+    # Independent of the paginated history: a qualification never disappears
+    # from the availability check when older requests move to another page.
+    rows=repo._request("rh_solicitacoes_cursos",{
+        "funcionario_discord_id":"eq."+uid,
+        "curso_codigo":"in.("+",".join(codes)+")",
+        "situacao":"in.("+",".join(BLOCKING_STATES)+")",
+        "select":"funcionario_discord_id,curso_codigo,situacao,certificado_emitido_em,chave_operacao",
+        "limit":len(codes)+1})
+    if not isinstance(rows,list) or len(rows)>len(codes):
+        raise RepositoryError("Não foi possível confirmar a disponibilidade dos cursos.")
+    result={}
+    for r in rows:
+        if (not isinstance(r,dict) or r.get("funcionario_discord_id")!=uid
+                or r.get("curso_codigo") not in codes or r.get("situacao") not in BLOCKING_STATES
+                or r["curso_codigo"] in result):
+            raise RepositoryError("Não foi possível confirmar a disponibilidade dos cursos.")
+        result[r["curso_codigo"]]=r
+    return result
+
+def course_options(repo,uid,available):
+    blocked=course_availability(repo,uid,[r["codigo"] for r in available])
+    result=[]
+    for item in available:
+        row=blocked.get(item["codigo"])
+        state=row["situacao"] if row else None
+        result.append({**item,
+            "disponivel":row is None,
+            "situacao":"concluido" if state=="aprovado" else "em_andamento" if row else "disponivel",
+            "situacao_solicitacao":state,
+            "certificado_emitido":bool(row and row.get("certificado_emitido_em"))})
+    return result
+
 def courses_action(payload,actor,repo=None,current=None):
     allowed={"course_list":{"action","offset"},"course_request":{"action","curso","pretendido","chave"},
         "course_response":{"action","id","acao"},
@@ -293,15 +329,28 @@ def courses_action(payload,actor,repo=None,current=None):
             "order":"registrado_em.desc,id.desc","limit":PAGE+1,"offset":offset})
         if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=uid for r in rows):
             raise RepositoryError("Não foi possível confirmar as solicitações.")
-        return {"identity":identity,"cursos":available,"hoje":current.astimezone(TZ).date().isoformat(),
+        return {"identity":identity,"cursos":course_options(repo,uid,available),"hoje":current.astimezone(TZ).date().isoformat(),
             "rows":[public_course(r,current) for r in rows[:PAGE]],"next_offset":offset+PAGE if len(rows)>PAGE else None}
     code=payload.get("curso")
     if not isinstance(code,str) or code not in {r["codigo"] for r in available}:
         raise ValueError("Curso indisponível.")
     requested=local_datetime(payload.get("pretendido"))
     if requested<=current:raise ValueError("Selecione data e horário futuros.")
-    row=single(repo._request("rpc/hp_rh_solicitar_curso",payload={"p_discord_id":uid,"p_curso":code,
-        "p_pretendido_em":requested.isoformat(),"p_chave":identifier(payload.get("chave"))}),uid)
+    key=identifier(payload.get("chave"))
+    # Keep the RPC's original idempotency check first. The database's unique
+    # partial index is the final concurrent-write guard.
+    try:
+        row=single(repo._request("rpc/hp_rh_solicitar_curso",payload={"p_discord_id":uid,"p_curso":code,
+            "p_pretendido_em":requested.isoformat(),"p_chave":key}),uid)
+    except RepositoryError:
+        try:existing=course_availability(repo,uid,[code]).get(code)
+        except RepositoryError:existing=None
+        # Do not treat a retry of the same operation as a new duplicate.
+        if existing and existing.get("chave_operacao")!=key:
+            if existing["situacao"]=="aprovado":
+                raise ValueError("Você já concluiu este curso. Não é possível solicitá-lo novamente.") from None
+            raise ValueError("Você já possui uma solicitação em andamento para este curso.") from None
+        raise
     row,message=notify(repo,row,actor)
     return {"ok":True,"row":public_course(row,current),"message":message}
 

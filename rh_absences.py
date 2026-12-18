@@ -88,6 +88,25 @@ def absence_embed(row, current=None):
     return {"embeds":[{"title":title,"color":color,"fields":fields,
                         "footer":{"text":"Hospital do Sul • SIS-HPSUL"}}],"allowed_mentions":{"parse":[]}}
 
+def open_absence(repo,uid,current):
+    # Use the same date-based predicate as the database RPC, independent
+    # of the history's pagination. An early return overrides the forecast.
+    day=current.isoformat()
+    rows=repo._request("rh_ausencias",{
+        "funcionario_discord_id":"eq."+uid,
+        "cancelado_em":"is.null",
+        "or":"(retorno_antecipado.gt."+day+",and(retorno_antecipado.is.null,retorno_previsto.gt."+day+"))",
+        "select":SELECT+",chave_operacao",
+        "order":"registrado_em.desc,id.desc","limit":1})
+    if not isinstance(rows,list) or len(rows)>1:
+        raise RepositoryError("Não foi possível confirmar a ausência aberta.")
+    if not rows:return None
+    row=rows[0]
+    if (not isinstance(row,dict) or row.get("funcionario_discord_id")!=uid
+            or status(row,current) not in ("Programada","Ausente")):
+        raise RepositoryError("Não foi possível confirmar a ausência aberta.")
+    return row
+
 def absence_action(payload, actor, repo=None, current=None):
     # No employee name, target id, role or privileges can be provided by a browser.
     allowed = {
@@ -114,7 +133,10 @@ def absence_action(payload, actor, repo=None, current=None):
             "order":"registrado_em.desc,id.desc","offset":offset,"limit":PAGE+1})
         if not isinstance(rows,list) or any(not isinstance(r,dict) or r.get("funcionario_discord_id")!=uid for r in rows):
             raise RepositoryError("Não foi possível confirmar o histórico de ausências.")
-        return {"identity":identity,"hoje":current.isoformat(),"rows":[public_absence(r,current) for r in rows[:PAGE]],
+        opened=open_absence(repo,uid,current)
+        return {"identity":identity,"hoje":current.isoformat(),
+                "ausencia_aberta":public_absence(opened,current) if opened else None,
+                "rows":[public_absence(r,current) for r in rows[:PAGE]],
                 "next_offset":offset+PAGE if len(rows)>PAGE else None}
     if action == "absence_register":
         start, end = calendar(payload.get("inicio")),calendar(payload.get("retorno"))
@@ -123,9 +145,19 @@ def absence_action(payload, actor, repo=None, current=None):
             raise ValueError("O início não pode ser retroativo e o retorno deve ser posterior ao início.")
         if not isinstance(reason,str) or not 1<=len(reason.strip())<=500:
             raise ValueError("Informe o motivo da ausência (até 500 caracteres).")
-        row=single(repo._request("rpc/hp_rh_registrar_ausencia",payload={
-            "p_discord_id":uid,"p_inicio":start.isoformat(),"p_retorno":end.isoformat(),
-            "p_motivo":reason.strip(),"p_chave":identifier(payload.get("chave"))}),uid)
+        key=identifier(payload.get("chave"))
+        try:
+            row=single(repo._request("rpc/hp_rh_registrar_ausencia",payload={
+                "p_discord_id":uid,"p_inicio":start.isoformat(),"p_retorno":end.isoformat(),
+                "p_motivo":reason.strip(),"p_chave":key}),uid)
+        except RepositoryError:
+            # Let the RPC check idempotency first; only describe a distinct
+            # open absence as a duplicate if the failed request is confirmed.
+            try:opened=open_absence(repo,uid,current)
+            except RepositoryError:opened=None
+            if opened and opened.get("chave_operacao")!=key:
+                raise ValueError("Você já possui uma ausência aberta. Encerre ou cancele a atual antes de registrar outra.") from None
+            raise
     elif action == "absence_publish":
         rows=repo._request("rh_ausencias",{"id":"eq."+identifier(payload.get("id")),
             "funcionario_discord_id":"eq."+uid,"select":SELECT,"limit":1})
