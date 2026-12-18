@@ -60,22 +60,30 @@ def brdate(value):
 def absence_embed(row, current=None):
     """Native Discord embed; no code blocks, mentions, or user-supplied markdown."""
     state = status(row, current)
+    # A date-based closure remains distinct from an explicit early return.
     title, color, label = {
-        "Programada":("📅 COMUNICADO DE AUSÊNCIA",0xEAB54B,"AUSÊNCIA PROGRAMADA"),
-        "Ausente":("📅 COMUNICADO DE AUSÊNCIA",0xEAB54B,"AUSENTE"),
-        "Encerrada":("✅ RETORNO DE AUSÊNCIA",0x36A269,"ENCERRADA"),
-        "Cancelada":("❌ AUSÊNCIA CANCELADA",0xD14B4B,"CANCELADA"),
+        "Programada":("📅 Comunicado de ausência",0xEAB54B,"AUSÊNCIA PROGRAMADA"),
+        "Ausente":("📅 Comunicado de ausência",0xEAB54B,"AUSENTE"),
+        "Encerrada":("✅ Retorno de ausência",0x36A269,"ENCERRADA"),
+        "Cancelada":("❌ Ausência cancelada",0xD14B4B,"CANCELADA"),
     }[state]
+    if state == "Encerrada" and row.get("retorno_antecipado"):
+        title = "✅ Retorno antecipado de ausência"
     fields = [
-        {"name":"👤 Funcionário","value":_plain_text(row["funcionario_nome"]),"inline":True},
-        {"name":"🪪 ID","value":_plain_text(row["funcionario_id_cidade"]),"inline":True},
-        {"name":"🏥 Cargo","value":_plain_text(row["funcionario_cargo"]),"inline":False},
-        {"name":"📅 Início","value":brdate(row["inicio"]),"inline":True},
-        {"name":"📅 Retorno previsto","value":brdate(row["retorno_previsto"]),"inline":True},
-        {"name":"📝 Motivo","value":_plain_text(row["motivo"]),"inline":False},
+        {"name":"Funcionário","value":_plain_text(row["funcionario_nome"]),"inline":False},
+        {"name":"ID","value":_plain_text(row["funcionario_id_cidade"]),"inline":False},
+        {"name":"Cargo","value":_plain_text(row["funcionario_cargo"]),"inline":False},
+        {"name":"Início","value":brdate(row["inicio"]),"inline":False},
+        {"name":"Retorno previsto","value":brdate(row["retorno_previsto"]),"inline":False},
+        {"name":"Motivo","value":_plain_text(row["motivo"]),"inline":False},
     ]
     if row.get("retorno_antecipado"):
-        fields.append({"name":"✅ Retorno antecipado","value":brdate(row["retorno_antecipado"]),"inline":False})
+        fields.append({"name":"Retorno antecipado","value":brdate(row["retorno_antecipado"]),"inline":False})
+    if state=="Cancelada" and row.get("cancelado_em"):
+        cancelled=datetime.fromisoformat(row["cancelado_em"].replace("Z","+00:00"))
+        if cancelled.tzinfo is None:
+            raise ValueError("Data de cancelamento sem fuso horário.")
+        fields.append({"name":"Data e hora do cancelamento","value":cancelled.astimezone(TZ).strftime("%d/%m/%Y às %H:%M"),"inline":False})
     fields.append({"name":"Situação","value":label,"inline":False})
     return {"embeds":[{"title":title,"color":color,"fields":fields,
                         "footer":{"text":"Hospital do Sul • SIS-HPSUL"}}],"allowed_mentions":{"parse":[]}}

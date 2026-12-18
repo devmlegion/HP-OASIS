@@ -4,15 +4,15 @@ from zoneinfo import ZoneInfo
 from uuid import UUID
 import re,time
 from discord_auth import seal,unseal
-from discord_documents import _plain_text
+from discord_documents import _plain_text,DeliveryError
 from rh_identity import synchronize,public_identity,ROLE_NAMES
 from supabase_repository import SupabaseRepository,RepositoryError
 from rh_movement_delivery import deliver
 
 TZ=ZoneInfo("America/Sao_Paulo")
-TYPES={"admissao":("👤 ADMISSÃO",0x36A269),"promocao":("⬆️ PROMOÇÃO",0x36A269),
-    "rebaixamento":("⬇️ REBAIXAMENTO",0xE58A3B),"advertencia":("⚠️ ADVERTÊNCIA",0xEAB54B),
-    "exoneracao":("❌ EXONERAÇÃO",0xD14B4B)}
+TYPES={"admissao":("👤 Admissão",0x36A269),"promocao":("⬆️ Promoção",0x36A269),
+    "rebaixamento":("⬇️ Rebaixamento",0xE58A3B),"advertencia":("⚠️ Advertência",0xEAB54B),
+    "exoneracao":("❌ Exoneração",0xD14B4B)}
 DIRECTION={"diretor","diretora"}
 DESTINATIONS=[{"codigo":k,"nome":v} for k,v in ROLE_NAMES.items() if k not in DIRECTION and k!="jovem_aprendiz"]
 SELECT="id,funcionario_discord_id,funcionario_nome,funcionario_id_cidade,funcionario_cargo,tipo,cargo_anterior,cargo_destino,data_admissao,observacao,responsavel_nome,responsavel_cargo,situacao_discord,conferido_em,discord_mensagem_id,discord_publicado_em,discord_entrega_incerta,registrado_em"
@@ -46,19 +46,55 @@ def movement_public(r,actor,role):
         "pode_conferir":r.get("situacao_discord")=="pendente" and r.get("funcionario_discord_id")!=actor["discord_id"] and (r.get("cargo_anterior") not in DIRECTION or role in DIRECTION)
     }
 
-def movement_embed(r):
+def movement_embed(r,conference=None):
     title,color=TYPES[r["tipo"]]
     fields=[]
     def field(label,value,inline=False):
         if value is not None and str(value).strip():fields.append({"name":label,"value":_plain_text(value),"inline":inline})
-    field("👤 Funcionário",r["funcionario_nome"],True);field("🪪 ID",r["funcionario_id_cidade"],True)
-    field("🏥 Cargo",r["funcionario_cargo"])
+    field("Funcionário",r["funcionario_nome"]);field("ID",r["funcionario_id_cidade"])
+    field("Cargo",r["funcionario_cargo"])
     if r.get("cargo_destino"):field("Cargo de destino",ROLE_NAMES.get(r["cargo_destino"],r["cargo_destino"]))
-    if r.get("data_admissao"):field("📅 Data de admissão",date.fromisoformat(r["data_admissao"]).strftime("%d/%m/%Y"))
-    field("📝 Observação",r.get("observacao"))
-    field("👤 Responsável",r["responsavel_nome"]+" · "+r["responsavel_cargo"])
+    if r.get("data_admissao"):field("Data de admissão",date.fromisoformat(r["data_admissao"]).strftime("%d/%m/%Y"))
+    field("Observação",r.get("observacao"))
+    field("Responsável pelo registro",r["responsavel_nome"]+" · "+r["responsavel_cargo"])
     field("Situação no Discord",{"pendente":"PENDENTE DE CONFERÊNCIA MANUAL","conferido":"CONFERIDO","nao_aplicavel":"NÃO SE APLICA"}[r["situacao_discord"]])
+    if r.get("registrado_em"):field("Data e hora do registro",movement_date(r["registrado_em"]))
+    if r["situacao_discord"]=="conferido":
+        if conference:
+            field("Conferido por",conference["responsavel_nome"]+" · "+conference["responsavel_cargo"])
+        else:
+            field("Conferido por","Não identificado no histórico")
+        if r.get("conferido_em"):field("Data e hora da conferência",movement_date(r["conferido_em"]))
     return {"embeds":[{"title":title,"color":color,"fields":fields,"footer":{"text":"Hospital do Sul • SIS-HPSUL"}}],"allowed_mentions":{"parse":[]}}
+
+
+def movement_date(value):
+    d=datetime.fromisoformat(value.replace("Z","+00:00"))
+    if d.tzinfo is None:raise ValueError("Data de movimentação sem fuso horário.")
+    return d.astimezone(TZ).strftime("%d/%m/%Y às %H:%M")
+
+def movement_conference(repo,row):
+    # Reuse the audit record committed with the manual Discord confirmation.
+    if row.get("situacao_discord")!="conferido":return None
+    try:
+        events=repo._request("rh_historico_funcional",{
+            "funcionario_discord_id":"eq."+row["funcionario_discord_id"],
+            "dados_novos->>id":"eq."+row["id"],
+            "tipo_movimentacao":"eq.alteracao_discord_conferida",
+            "select":"responsavel_nome,responsavel_cargo,responsavel_discord_id,dados_novos",
+            "order":"registrado_em.desc,id.desc","limit":1})
+        if not isinstance(events,list) or len(events)>1:raise ValueError("invalid history")
+        if not events:return None
+        event=events[0];data=event["dados_novos"]
+        if (data["id"]!=row["id"] or data["funcionario_discord_id"]!=row["funcionario_discord_id"]
+                or data["situacao_discord"]!="conferido" or not row.get("conferido_por_discord_id")
+                or row["conferido_por_discord_id"]!=event["responsavel_discord_id"]
+                or datetime.fromisoformat(data["conferido_em"].replace("Z","+00:00"))!=datetime.fromisoformat(row["conferido_em"].replace("Z","+00:00"))
+                or not event["responsavel_nome"] or not event["responsavel_cargo"]):
+            raise ValueError("history does not match")
+        return event
+    except (RepositoryError,ValueError,KeyError,TypeError,AttributeError):
+        raise DeliveryError("Não foi possível confirmar o responsável pela conferência.") from None
 
 def movement_action(config,payload,actor,repo=None):
     fields={"movement_context":{"action","id_cidade","offset"},"movement_register":{"action","ticket","tipo","cargo_destino","data_admissao","observacao","chave"},
@@ -126,5 +162,5 @@ def movement_action(config,payload,actor,repo=None):
     if row.get("situacao_discord")=="pendente":message+=" Realize a alteração no Discord e confirme manualmente."
     elif action=="movement_confirm":message="Conferência manual registrada."
     elif action=="movement_publish":message=""
-    row,delivery=deliver(repo,row,movement_embed)
+    row,delivery=deliver(repo,row,lambda r:movement_embed(r,movement_conference(repo,r)))
     return {"ok":True,"row":movement_public(row,actor,role),"message":(message+" "+delivery).strip()}

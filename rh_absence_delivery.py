@@ -14,7 +14,7 @@ def publish(row, payload, opener=urlopen, url=None):
     if mid and not re.fullmatch(r"[0-9]{17,20}",str(mid)):
         raise DeliveryError("Identificador de mensagem inválido.")
     dest=urlunsplit((parts.scheme,parts.netloc,parts.path.rstrip("/")+(f"/messages/{mid}" if mid else ""),"wait=true" if not mid else "",""))
-    dest,payload=prepare_text_publication(dest,mid,payload,opener)
+    dest,payload=prepare_text_publication(dest,mid,payload,opener,footer_before_divider=True)
     req=Request(dest,data=json.dumps(payload,ensure_ascii=False).encode(),
         headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},
         method="PATCH" if mid else "POST")

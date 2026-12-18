@@ -16,7 +16,7 @@ def publish(row, payload, opener=urlopen, url=None, pdf=None):
     dest=urlunsplit((parts.scheme,parts.netloc,parts.path.rstrip("/")+(f"/messages/{mid}" if mid else ""),"wait=true" if not mid else "",""))
     text_v2=False
     if row.get("discord_canal_separado") and pdf is None and not payload.get("flags",0)&COMPONENTS_V2:
-        dest,payload=prepare_text_publication(dest,mid,payload,opener)
+        dest,payload=prepare_text_publication(dest,mid,payload,opener,footer_before_divider=True)
         text_v2=bool(payload.get("flags",0)&COMPONENTS_V2)
     headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"}
     data=json.dumps(payload,ensure_ascii=False).encode()

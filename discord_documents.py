@@ -96,7 +96,7 @@ def document_components(content,attachments,color=DOCUMENT_COLOR,icon="📄"):
     return {"flags":COMPONENTS_V2,"components":[{"type":17,"accent_color":color,"components":children}],
             "allowed_mentions":{"parse":[]},"attachments":attachments}
 
-def text_components(payload):
+def text_components(payload, footer_before_divider=False):
     """Use the same ordered native container as PDF messages, without an empty file area."""
     embeds=payload.get("embeds",[])
     if len(embeds)!=1:
@@ -107,10 +107,15 @@ def text_components(payload):
     if fields:sections.append("\n".join(fields))
     if e.get("description"):sections.append(e["description"])
     body="\n\n".join(sections)
+    footer="-# Hospital do Sul • SIS-HPSUL"
+    if footer_before_divider:
+        body+="\n\n"+footer
+        children=[{"type":10,"content":body},{"type":14,"divider":True,"spacing":1}]
+    else:
+        children=[{"type":10,"content":body},{"type":14,"divider":True,"spacing":1},{"type":10,"content":footer}]
     if len(body)>4000:raise DeliveryError("Comunicado muito longo para publicação.")
     return {"flags":COMPONENTS_V2,"components":[{"type":17,"accent_color":e["color"],
-            "components":[{"type":10,"content":body},{"type":14,"divider":True,"spacing":1},
-                          {"type":10,"content":"-# Hospital do Sul • SIS-HPSUL"}]}],
+            "components":children}],
             "allowed_mentions":{"parse":[]}}
 
 def text_components_acknowledged(result,payload):
@@ -119,11 +124,11 @@ def text_components_acknowledged(result,payload):
         expected=payload["components"][0]
         return (bool(result["flags"]&COMPONENTS_V2) and len(containers)==1
                 and containers[0]["type"]==17 and containers[0]["accent_color"]==expected["accent_color"]
-                and [c["type"] for c in containers[0]["components"]]==[10,14,10]
+                and [c["type"] for c in containers[0]["components"]]==[c["type"] for c in expected["components"]]
                 and all(a["content"]==b["content"] for a,b in zip(containers[0]["components"],expected["components"]) if b["type"]==10))
     except (KeyError,TypeError,IndexError,AttributeError):return False
 
-def prepare_text_publication(dest,mid,payload,opener):
+def prepare_text_publication(dest,mid,payload,opener,footer_before_divider=False):
     """Do not convert already-published legacy messages or create replacement messages."""
     if mid:
         req=Request(dest,headers={"User-Agent":"HP-OASIS-RP/1.0"},method="GET")
@@ -135,7 +140,7 @@ def prepare_text_publication(dest,mid,payload,opener):
             return dest,payload
         if previous.get("attachments") or any(c.get("type")==13 for box in previous.get("components",[]) for c in box.get("components",[])):
             raise DeliveryError("Comunicado possui anexos; requer conferência.")
-    return components_url(dest),text_components(payload)
+    return components_url(dest),text_components(payload,footer_before_divider=footer_before_divider)
 
 def component_file_attachments(result):
     """Discord V2 may expose the PDF only in the File component, not attachments."""
@@ -243,7 +248,7 @@ def send_training_failure(actor,key,values,opener=urlopen):
              f"**Data e hora do envio:** {datetime.now(TZ).strftime('%d/%m/%Y às %H:%M')}\n"
              "Solicitamos que o aluno retorne para uma nova tentativa do curso.")
     if len(content)>1800:raise ValueError("Parecer muito longo.")
-    payload=text_components({"embeds":[document_embed(content,0xD14B4B,"❌")]})
+    payload=text_components({"embeds":[document_embed(content,0xD14B4B,"❌")]},footer_before_divider=True)
     req=Request(components_url(webhook_url("SOLICITACOES_CURSOS")),data=json.dumps(payload,ensure_ascii=False).encode(),headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
     try:
         with opener(req,timeout=18) as response:result=json.loads(response.read())

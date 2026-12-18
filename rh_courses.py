@@ -80,7 +80,7 @@ def certificate_values(row, font):
     return {"nome":row["funcionario_nome"],"id":row["funcionario_id_cidade"],
             "medico_nome":row["instrutor_nome"],"medico_fonte":font,"resultado":"APROVADO"}
 
-def course_embed(row):
+def legacy_course_embed(row):
     """Discord-native wording, in the approved blue scheme for a new request."""
     code=row["curso_codigo"]
     start=datetime.fromisoformat(row["pretendido_em"].replace("Z","+00:00")).astimezone(TZ)
@@ -110,6 +110,97 @@ def course_embed(row):
             payload["embeds"].append({"title":"📄 Certificado emitido","color":DOCUMENT_COLOR,"description":COURSES[code][0],"footer":{"text":"Hospital do Sul • SIS-HPSUL"}})
     return ("SOLICITACOES_CURSOS" if row.get("discord_canal_separado") else COURSES[code][1]),payload
 
+# Match the transition to the claimed publication snapshot, not to the
+# user who happens to trigger (or retry) the Discord delivery.
+COURSE_ACTIONS={
+    "curso_agendado":("agendado","Confirmado por","Data e hora da confirmação"),
+    "curso_reagendamento_aceito":("agendado","Confirmado por","Data e hora da confirmação"),
+    "curso_reagendamento_proposto":("reagendamento","Reagendado por","Data e hora do reagendamento"),
+    "curso_reagendamento_recusado":("pendente","Novo horário recusado por","Data e hora da recusa"),
+    "curso_recusado":("recusado","Recusado por","Data e hora da recusa"),
+    "curso_cancelado":("cancelado","Cancelado por","Data e hora do cancelamento"),
+    "curso_aprovado":("aprovado","Aprovado por","Data e hora da aprovação"),
+    "curso_reprovado":("reprovado","Reprovado por","Data e hora da reprovação"),
+}
+
+def course_history(repo,row):
+    try:
+        events=repo._request("rh_historico_funcional",{
+            "funcionario_discord_id":"eq."+row["funcionario_discord_id"],
+            "dados_novos->>id":"eq."+row["id"],
+            "tipo_movimentacao":"in.("+",".join(COURSE_ACTIONS)+")",
+            "select":"tipo_movimentacao,responsavel_nome,responsavel_discord_id,registrado_em,dados_novos",
+            "order":"registrado_em.desc,id.desc","limit":1})
+        if not isinstance(events,list) or len(events)>1:
+            raise ValueError("invalid history")
+        if not events:
+            return None
+        event=events[0]
+        data=event["dados_novos"]
+        action=event["tipo_movimentacao"]
+        uid=row["funcionario_discord_id"] if action in ("curso_cancelado","curso_reagendamento_aceito","curso_reagendamento_recusado") else row.get("instrutor_discord_id")
+        if (data["id"]!=row["id"] or data["funcionario_discord_id"]!=row["funcionario_discord_id"]
+                or COURSE_ACTIONS[action][0]!=row["situacao"] or data["situacao"]!=row["situacao"]
+                or not uid or event["responsavel_discord_id"]!=uid
+                or not isinstance(event["responsavel_nome"],str) or not event["responsavel_nome"].strip()
+                or not instant(event["registrado_em"])):
+            raise ValueError("history does not match")
+        # Certificate issuance may advance the publication revision, but
+        # never the actual approval timestamp.
+        revision="finalizado_em" if row["situacao"]=="aprovado" and row.get("certificado_emitido_em") else "atualizado_em"
+        if not row.get(revision) or instant(data[revision])!=instant(row[revision]):
+            raise ValueError("history revision does not match")
+        return event
+    except (RepositoryError,ValueError,KeyError,TypeError,AttributeError):
+        # Failure before any POST: release the claim and allow a safe retry.
+        raise DeliveryError("Não foi possível confirmar o responsável pela ação.") from None
+
+def course_embed(row,event=None):
+    # Older combined request/certificate messages retain their original format.
+    if not row.get("discord_canal_separado"):
+        return legacy_course_embed(row)
+    state=row["situacao"]
+    title,color={
+        "pendente":("🎓 Solicitação de curso",0x3983C9),
+        "agendado":("✅ Curso confirmado",0x36A269),
+        "reagendamento":("📅 Reagendamento proposto",0xEAB54B),
+        "cancelado":("❌ Solicitação cancelada",0xD14B4B),
+        "recusado":("❌ Solicitação recusada",0xD14B4B),
+        "aprovado":("✅ Curso aprovado",0x36A269),
+        "reprovado":("❌ Curso reprovado",0xD14B4B),
+    }[state]
+    fields=[]
+    def field(name,value):
+        fields.append({"name":name,"value":_plain_text(value),"inline":False})
+    def date(value):return instant(value).astimezone(TZ).strftime("%d/%m/%Y às %H:%M")
+    for label,key in (("Funcionário","funcionario_nome"),("ID","funcionario_id_cidade"),("Cargo","funcionario_cargo")):
+        field(label,row[key])
+    field("Curso",COURSES[row["curso_codigo"]][0])
+    if state in ("agendado","aprovado","reprovado") and row.get("agendado_em"):
+        field("Agendado para",date(row["agendado_em"]))
+    else:
+        field("Data pretendida",date(row["pretendido_em"]))
+    if state=="reagendamento" and row.get("proposto_em"):
+        field("Novo horário proposto",date(row["proposto_em"]))
+    field("Situação","CONFIRMADO" if state=="agendado" else STATES[state].upper())
+    action=event["tipo_movimentacao"] if event else None
+    if event:
+        _,label,time_label=COURSE_ACTIONS[action]
+        field(label,event["responsavel_nome"])
+        field(time_label,date(event["registrado_em"]))
+    elif state!="pendente":
+        field("Responsável pela ação","Não identificado no histórico")
+    if row.get("instrutor_nome") and (not event or action in ("curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado")):
+        field("Instrutor responsável",row["instrutor_nome"])
+    if row.get("observacao"):
+        field("Parecer / observação",row["observacao"])
+    if state=="aprovado" and row.get("certificado_emitido_em"):
+        field("Certificado","Emitido")
+    embed={"title":title,"color":color,"fields":fields,"footer":{"text":"Hospital do Sul • SIS-HPSUL"}}
+    if state=="reprovado":
+        embed["description"]="Solicitamos que o aluno retorne para uma nova tentativa do curso."
+    return "SOLICITACOES_CURSOS",{"embeds":[embed],"allowed_mentions":{"parse":[]}}
+
 def notify(repo,row,actor,certificate=False):
     if row.get("discord_canal_separado"):
         if certificate:
@@ -131,7 +222,7 @@ def notify(repo,row,actor,certificate=False):
             return final,message
         try:url=webhook_url("SOLICITACOES_CURSOS")
         except DeliveryError:return row,"Registro salvo. Webhook das solicitações não configurado."
-        return deliver(repo,row,lambda r:course_embed(r)[1],publisher=lambda snapshot,payload:publish(snapshot,payload,url=url))
+        return deliver(repo,row,lambda r:course_embed(r,course_history(repo,r))[1],publisher=lambda snapshot,payload:publish(snapshot,payload,url=url))
     try:url=webhook_url(COURSES[row["curso_codigo"]][1])
     except DeliveryError:return row,"Registro salvo. Webhook do curso não configurado."
     def publisher(snapshot,payload):
