@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID
 import re
 from supabase_repository import SupabaseRepository, RepositoryError
+from catalog_service import snapshot, admin_action, price as catalog_price, json_number, version as catalog_version
 
 SOURCE=Path(__file__).with_name("script.js")
 DIRECTION={"director":("Maske Legion","Diretor"),"directress":("Yasmin Legion","Diretora")}
@@ -59,9 +60,30 @@ def sale_items(items,actor):
     clean.sort(key=lambda r:r["nome"])
     return clean,amount(sum(r["subtotal"] for r in clean))
 
+def configured_sale_items(items,actor):
+    if not isinstance(items,list) or not 1<=len(items)<=100:
+        raise ValueError("Selecione os itens da venda.")
+    allowed=catalog(actor["access"]);seen=set();clean=[];total=Decimal(0)
+    for row in items:
+        if not isinstance(row,dict) or set(row)!={"name","quantity","price"}:
+            raise ValueError("Item inválido.")
+        name,q=row["name"],row["quantity"]
+        if not isinstance(name,str) or name not in allowed or name in seen:
+            raise ValueError("Item indisponível ou duplicado.")
+        if type(q) is not int or not 1<=q<=100000:
+            raise ValueError("Quantidade inválida.")
+        if allowed[name][1]=="NÃO VENDER":
+            raise ValueError("Este item está marcado como NÃO VENDER.")
+        price=catalog_price(row["price"]);subtotal=amount(price*q)
+        seen.add(name);total+=subtotal
+        clean.append({"nome":name,"quantidade":q,"preco_unitario":json_number(price),"subtotal":json_number(subtotal)})
+    clean.sort(key=lambda r:r["nome"])
+    return clean,amount(total)
+
+
 def rpc(repo,name,payload=None):
     result=repo._request("rpc/hp_repasse_"+name,payload=payload or {})
-    if name in ("venda","deposito","decidir","reapresentar") and isinstance(result,list):
+    if name in ("venda","venda_configurada","deposito","decidir","reapresentar") and isinstance(result,list):
         if len(result)!=1:raise RepositoryError("Não foi possível confirmar a operação.")
         result=result[0]
     return result
@@ -92,6 +114,11 @@ def attach_origin(repo,row):
 def finance_action(payload,actor,repo=None):
     who=identity(actor); roles=direction(actor); repo=repo or SupabaseRepository()
     action=payload.get("action")
+    if action=="catalog":
+        fields(payload,"action")
+        return snapshot(repo,actor)
+    if action in ("admin_update","admin_history"):
+        return admin_action(payload,actor,repo)
     today=datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     current=today.replace(day=1)
     if action=="summary":
@@ -122,6 +149,12 @@ def finance_action(payload,actor,repo=None):
         if not roles:raise PermissionError("Operação exclusiva da direção.")
         return rpc(repo,"ranking",{"p_mes":calendar_month(payload.get("month"),current)})
     if action=="sale":
+        if "version" in payload:
+            fields(payload,"action items operation version")
+            ver=catalog_version(payload.get("version"))
+            items,total=configured_sale_items(payload.get("items"),actor)
+            return {"venda":rpc(repo,"venda_configurada",{**who,"p_itens":items,"p_valor":str(total),"p_chave":uuid(payload.get("operation")),"p_versao":ver})}
+        # Previous app clients can register only while the SQL compatibility guard allows it.
         fields(payload,"action items operation")
         items,total=sale_items(payload.get("items"),actor)
         return {"venda":rpc(repo,"venda",{**who,"p_itens":items,"p_valor":str(total),"p_chave":uuid(payload.get("operation"))})}

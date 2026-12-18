@@ -6,7 +6,6 @@
   <meta name="theme-color" content="#080d18">
   <title>Hospital do Sul | Calculadora</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="icon" type="image/png" href="/favicon.png">
   <script src="script.js" defer></script>
 </head>
 <body>
@@ -28,7 +27,7 @@
       <div class="total-center">
         <div class="total-label">Valor total do pedido</div>
         <div id="total">R$ 0,00</div>
-        <div class="institutional-notice"><span aria-hidden="true">⚠️</span><span>Tudo que for comercializado deverá ser repassado 30% para o Banco do Hospital do Sul.</span></div>
+        <div class="institutional-notice"><span aria-hidden="true">⚠️</span><span>Consultando preços e percentual de repasse…</span></div>
       </div>
       <button type="button" class="header-action trash-btn" onclick="clearAll()" aria-label="Limpar tudo" title="Limpar tudo">
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -75,7 +74,7 @@
           <label for="discountPercent">Percentual do Repasse</label>
         </div>
         <div class="summary-discount-input">
-          <input id="discountPercent" type="text" value="30" readonly aria-label="Percentual do repasse: 30 por cento">
+          <input id="discountPercent" type="text" value="" readonly aria-label="Percentual do repasse">
           <span>%</span>
         </div>
       </div>

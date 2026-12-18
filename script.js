@@ -42,7 +42,47 @@ const data = [
 const hpCourses = typeof HP_COURSES === "undefined" ? [] : HP_COURSES;
 if (hpCourses.length) data.push({category:"Formação e Certificação",icon:"graduationCap",access:"APENAS INSTRUTORES",courses:hpCourses,items:[]});
 data.push({category:"Recursos Humanos",icon:"users",rh:true,items:[]});
+const hpFinancialAccess = typeof HP_ACCESS_LEVEL !== "undefined" && ["admin","pharmacy"].includes(HP_ACCESS_LEVEL);
+const hpDirectionAccess = hpFinancialAccess && HP_ACCESS_LEVEL==="admin" && typeof HP_SIGNATURE_ROLES!=="undefined" && HP_SIGNATURE_ROLES.some(r=>["director","directress"].includes(r));
+if(hpDirectionAccess) data.push({category:"Painel Administrativo",icon:"settings",administration:true,access:"APENAS DIREÇÃO",items:[]});
 const quantities = {};
+let catalogSnapshot=null, catalogLoading=false, catalogFailure="", saleUncertain=false;
+let catalogRate=hpFinancialAccess?null:30;
+const catalogReady=()=>!hpFinancialAccess||catalogSnapshot!==null;
+const cents=v=>Math.round(Number(v)*100);
+const orderHasItems=()=>Object.values(quantities).some(q=>q>0);
+const catalogLocked=()=>financeSaleBusy||saleUncertain;
+async function financialRequest(payload){
+  const r=await fetch("/api/repasse",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const d=await r.json().catch(()=>null);
+  if(!r.ok||!d){const e=new Error(d?.message||"Não foi possível concluir. Tente novamente.");e.code=d?.code;e.http=r.status;throw e;}
+  return d;
+}
+function syncCatalogNotice(){
+  const notice=document.querySelector(".institutional-notice span:last-child");
+  if(notice&&hpFinancialAccess)notice.textContent=catalogReady()?"Tudo que for comercializado deverá ser repassado "+catalogRate+"% para o Banco do Hospital do Sul.":catalogFailure||"Consultando preços e percentual de repasse…";
+  if(discountInput){discountInput.value=catalogRate===null?"":String(catalogRate);discountInput.setAttribute("aria-label",catalogRate===null?"Percentual indisponível":"Percentual do repasse: "+catalogRate+" por cento");}
+}
+function applyCatalogSnapshot(d){
+  // A slow background response must never roll back newer confirmed prices.
+  if(catalogSnapshot&&Number.isSafeInteger(d?.versao)&&d.versao<catalogSnapshot.versao)return;
+  const items=allItems();
+  if(!Number.isSafeInteger(d?.versao)||d.versao<1||!Number.isInteger(d.percentual_repasse)||d.percentual_repasse<1||d.percentual_repasse>99||!Array.isArray(d.itens)||d.itens.length!==items.length)throw new Error("Catálogo inconsistente. Informe a direção.");
+  const prices=new Map(d.itens.map(i=>[i.nome,i]));
+  if(prices.size!==items.length||items.some(i=>{const p=prices.get(i.name);return !p||!/^\d{1,10}\.\d{2}$/.test(p.preco)||Number(p.preco)<=0||p.categoria!==i.category||(p.grupo||null)!==i.group;}))throw new Error("Catálogo inconsistente. Informe a direção.");
+  for(const category of data)for(const group of category.groups||[category])for(const row of group.items||[])row[1]=Number(prices.get(row[0]).preco);
+  catalogSnapshot=d;catalogRate=d.percentual_repasse;catalogFailure="";
+}
+async function refreshCatalog(force=false){
+  if(!hpFinancialAccess||catalogLoading||catalogLocked()||(!force&&orderHasItems()))return false;
+  const oldVersion=catalogSnapshot?.versao,oldFailure=catalogFailure;
+  catalogLoading=true;
+  try{const d=await financialRequest({action:"catalog"});if(catalogLocked()||(!force&&orderHasItems()))return false;applyCatalogSnapshot(d);return true;}
+  catch(e){catalogSnapshot=null;catalogRate=null;catalogFailure="Catálogo indisponível. Tente atualizar.";return false;}
+  finally{catalogLoading=false;syncCatalogNotice();if(force||oldVersion!==catalogSnapshot?.versao||oldFailure!==catalogFailure)render();}
+}
+function catalogRetryMarkup(){return '<div class="catalog-retry" role="status">'+escapeHTML(catalogFailure||"Consultando catálogo…")+' <button type="button" class="finance-button" data-action="catalog-retry" '+(catalogLoading?"disabled":"")+'>Atualizar preços</button></div>';}
+
 let financeSaleBusy = false;
 const catalog = document.getElementById("catalog");
 const categorySidebar = document.getElementById("categorySidebar");
@@ -78,25 +118,30 @@ function quantityOf(name) {
 }
 
 function changeQuantity(name, amount) {
-  if (financeSaleBusy) return;
-  quantities[name] = Math.max(0, quantityOf(name) + amount);
+  if (catalogLocked() || !catalogReady() || catalogLoading) return;
+  const next=Math.max(0,quantityOf(name)+amount);
+  if(next>100000)return;
+  const item=allItems().find(i=>i.name===name);
+  if(!item||Math.round(getGrossTotal()*100)+cents(item.price)*(next-quantityOf(name))>99999999999999)return;
+  quantities[name] = next;
   render();
 }
 
 function clearAll() {
-  if (financeSaleBusy) return;
+  if (catalogLocked()) return;
   Object.keys(quantities).forEach(name => quantities[name] = 0);
-  discountInput.value = "30";
+  syncCatalogNotice();
   render();
 }
 
 function updateTotal() {
-  const total = allItems().reduce((sum, item) => sum + item.price * quantityOf(item.name), 0);
-  totalElement.textContent = money(total);
+  const total = getGrossTotal();
+  totalElement.textContent = catalogReady()?money(total):"—";
 }
 
 function categoryIcon(type) {
   const paths = {
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="8"/>',
     bandage: '<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M7 7v10M17 7v10"/><rect x="9" y="9" width="6" height="6" rx=".7"/><path d="M10.5 10.5h.01M13.5 10.5h.01M10.5 13.5h.01M13.5 13.5h.01"/>',
     pill: '<path d="M10.5 20.5a5 5 0 0 1-7.07-7.07l7.07-7.07a5 5 0 0 1 7.07 7.07L10.5 20.5Z"/><path d="m8 10 6 6"/>',
     stethoscope: '<path d="M6 3v6a6 6 0 0 0 12 0V3M4 3h4M16 3h4M12 15v2a4 4 0 0 0 8 0v-1"/><circle cx="20" cy="14" r="1.5"/>',
@@ -125,13 +170,14 @@ function renderSidebar() {
       data-category-index="${index}" aria-current="${index === selectedCategoryIndex ? "page" : "false"}">
       <span class="category-nav-icon">${categoryIcon(category.icon)}</span>
       <span class="category-nav-copy"><span class="category-nav-name">${escapeHTML(category.category)}</span>
-      <span class="category-nav-meta">${category.rh ? "Serviços funcionais" : category.courses ? `Apenas instrutores · ${category.courses.length} ${category.courses.length === 1 ? "curso" : "cursos"}` : `${category.access ? `${escapeHTML(category.access)} · ` : ""}${count} itens`}</span></span>
+      <span class="category-nav-meta">${category.administration ? "Preços e repasses" : category.rh ? "Serviços funcionais" : category.courses ? `Apenas instrutores · ${category.courses.length} ${category.courses.length === 1 ? "curso" : "cursos"}` : `${category.access ? `${escapeHTML(category.access)} · ` : ""}${count} itens`}</span></span>
       <span class="category-nav-arrow" aria-hidden="true">›</span>
     </button>`;
   }).join("");
 }
 
 function renderItem([name, price, tag]) {
+  if(!catalogReady())return "";
   const quantity = quantityOf(name);
   const safeName = escapeHTML(name);
   return `<article class="service ${quantity > 0 ? "selected" : ""}">
@@ -153,6 +199,10 @@ function renderItem([name, price, tag]) {
 function renderWorkspace() {
   const category = data[selectedCategoryIndex];
   if (!category) return;
+  if(category.administration){
+    categoryWorkspace.innerHTML='<div class="workspace-heading"><div><h1>'+categoryIcon(category.icon)+'Painel Administrativo</h1><small class="category-access">APENAS DIREÇÃO</small></div></div><div class="specialty-grid">'+adminHomeCards()+'</div>';return;
+  }
+  if(!category.rh&&!category.courses&&!catalogReady()){categoryWorkspace.innerHTML=catalogRetryMarkup();return;}
   if (category.rh) {
     categoryWorkspace.innerHTML=`<div class="workspace-heading"><div><h1>${categoryIcon(category.icon)}Recursos Humanos</h1></div></div><div class="specialty-grid">${rhHomeCards()}</div>`;
     rhLoadPermissions();
@@ -218,7 +268,11 @@ function renderMobileCatalog() {
   categoryWorkspace.classList.add("mobile-catalog");
   categoryWorkspace.innerHTML = data.map((category, index) => {
     let itemsHTML;
-    if (category.rh) {
+    if(category.administration){
+      itemsHTML=adminHomeCards();
+    }else if(!category.rh&&!category.courses&&!catalogReady()){
+      itemsHTML=catalogRetryMarkup();
+    }else if (category.rh) {
       itemsHTML=rhHomeCards();
     } else if (category.courses) {
       itemsHTML=category.courses.map(trainingCourseCard).join("");
@@ -238,7 +292,7 @@ function renderMobileCatalog() {
       <section class="category">
         <h2 class="category-toggle" data-mobile-category-index="${index}" aria-expanded="false" role="button" tabindex="0">
           <span class="category-heading-name">${categoryIcon(category.icon)}<span class="category-heading-text">${escapeHTML(category.category)}${category.access ? `<small class="category-access">${escapeHTML(category.access)}</small>` : ""}</span></span>
-          <span class="category-count">${category.rh ? "" : category.courses ? category.courses.length+" curso(s)" : itemCount+" itens"}</span>
+          <span class="category-count">${category.rh||category.administration ? "" : category.courses ? category.courses.length+" curso(s)" : itemCount+" itens"}</span>
         </h2>
         <div class="category-items">${itemsHTML}</div>
       </section>`;
@@ -284,15 +338,16 @@ function updateSummary() {
 }
 
 function getGrossTotal() {
-  return allItems().reduce((sum, item) => sum + item.price * quantityOf(item.name), 0);
+  return allItems().reduce((sum, item) => sum + cents(item.price) * quantityOf(item.name), 0)/100;
 }
 
 function updateSummaryTotals() {
+  if(!catalogReady()){for(const id of ["summarySubtotal","summaryDiscountValue","summaryTotal"])document.getElementById(id).textContent="—";syncCatalogNotice();return;}
   const subtotal = getGrossTotal();
-  const percent = 30;
-  const repasse = subtotal * percent / 100;
+  const percent = catalogRate||0;
+  const repasse = Number((BigInt(cents(subtotal))*BigInt(percent)+50n)/100n)/100;
   const finalTotal = subtotal - repasse;
-  discountInput.value = "30";
+  syncCatalogNotice();
   document.getElementById("summarySubtotal").textContent = money(subtotal);
   document.getElementById("summaryDiscountValue").textContent = `− ${money(repasse)}`;
   document.getElementById("summaryTotal").textContent = money(finalTotal);
@@ -759,6 +814,7 @@ async function generatePatientPDF() {
 }
 /* HP_ADMIN_END */
 function openSummary() {
+  if(!catalogReady()||catalogLoading)return;
   updateSummary();
   summaryOverlay.classList.add("visible");
   summaryOverlay.setAttribute("aria-hidden", "false");
@@ -800,6 +856,7 @@ function render() {
     });
   }
   if (summaryOverlay.classList.contains("visible")) updateSummary();
+  syncCatalogNotice();
 }
 
 catalog.addEventListener("click", event => {
@@ -807,6 +864,7 @@ catalog.addEventListener("click", event => {
   if(courseButton){openTrainingForm(courseButton.dataset.trainingCourse);return;}
   const actionButton = event.target.closest("[data-action]");
   if (actionButton) {
+    if(actionButton.dataset.action==="catalog-retry"){refreshCatalog(true);return;}
     if (actionButton.dataset.action === "back-specialties") {
       selectedSpecialtyIndex = null;
       renderWorkspace();
@@ -1397,7 +1455,7 @@ async function rhLoadPermissions(){
   function toast(msg){document.querySelector(".finance-toast")?.remove(); const el=document.createElement("div");el.className="finance-toast";el.setAttribute("role","status");el.textContent=msg;document.body.append(el);setTimeout(()=>el.remove(),6500);}
   async function request(payload,pdf=false){
     const r=await fetch("/api/repasse",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-    if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.message||"Não foi possível concluir. Tente novamente.");}
+    if(!r.ok){const d=await r.json().catch(()=>({}));const error=new Error(d.message||"Não foi possível concluir. Tente novamente.");error.code=d.code;error.http=r.status;throw error;}
     return pdf?r.blob():r.json();
   }
   function card(title,value,cls=""){return '<div class="finance-card"><div class="finance-muted">'+esc(title)+'</div><strong class="'+cls+'">'+esc(value)+'</strong></div>';}
@@ -1421,7 +1479,7 @@ async function rhLoadPermissions(){
     return {start:start<first?first:start,end:end>today?today:end};
   }
   function saleCard(r){
-    return '<div class="finance-card finance-sale"><div class="finance-muted">'+esc(date(r.registrado_em))+'</div><strong>'+fmt(r.valor_venda)+'</strong><div class="finance-row"><span>Repasse (30%)</span><span>'+fmt(r.valor_repasse)+'</span></div><div class="finance-muted">'+(r.itens||[]).map(i=>esc(i.quantidade+" × "+i.nome)).join(" · ")+'</div></div>';
+    return '<div class="finance-card finance-sale"><div class="finance-muted">'+esc(date(r.registrado_em))+'</div><strong>'+fmt(r.valor_venda)+'</strong><div class="finance-row"><span>Repasse'+(r.percentual_repasse!=null?' ('+esc(r.percentual_repasse)+'%)':'')+'</span><span>'+fmt(r.valor_repasse)+'</span></div><div class="finance-muted">'+(r.itens||[]).map(i=>esc(i.quantidade+" × "+i.nome)).join(" · ")+'</div></div>';
   }
   async function renderSales(turn){
     const months=await request({action:"months"});
@@ -1432,7 +1490,7 @@ async function rhLoadPermissions(){
       if(turn!==revision)return;
       const r=result.month;
       body.innerHTML=action("Voltar às vendas","sales-current")+'<div class="finance-month-heading"><h3>'+esc(monthLabel(salesMonth))+'</h3><div class="finance-muted">Prestação de contas mensal</div><b class="finance-green">Encerrado</b></div><div class="finance-grid">'+
-        card("Vendas realizadas",r.vendas_realizadas)+card("Total comercializado",fmt(r.total_comercializado))+card("Seu Lucro (70%)",fmt(r.lucro_funcionario),"finance-green")+card("Seu Repasse (30%)",fmt(r.repasse_total))+card("Seus Depósitos confirmados",fmt(r.depositos_confirmados),"finance-green")+card("Seus repasses que retornaram",fmt(r.repasses_retornados),"finance-gold")+'</div>'+
+        card("Vendas realizadas",r.vendas_realizadas)+card("Total comercializado",fmt(r.total_comercializado))+card("Seu Lucro",fmt(r.lucro_funcionario),"finance-green")+card("Seu Repasse",fmt(r.repasse_total))+card("Seus Depósitos confirmados",fmt(r.depositos_confirmados),"finance-green")+card("Seus repasses que retornaram",fmt(r.repasses_retornados),"finance-gold")+'</div>'+
         card("Saldo a regularizar no fechamento",fmt(r.saldo_a_regularizar))+card("Repasses retornados regularizados",fmt(r.retornados_regularizados),"finance-green")+card("Saldo pendente atual deste mês",fmt(r.saldo_pendente_atual),"finance-gold");
       return;
     }
@@ -1442,7 +1500,7 @@ async function rhLoadPermissions(){
     if(salesFilter==="custom")html+='<div class="finance-grid finance-date-filter"><label>De<input id="finance-start" type="date" min="'+esc(state.mes_atual)+'" max="'+esc(state.hoje)+'" value="'+esc(start)+'"></label><label>Até<input id="finance-end" type="date" min="'+esc(state.mes_atual)+'" max="'+esc(state.hoje)+'" value="'+esc(end)+'"></label></div>'+action("Aplicar filtro","apply-filter");
     if(start<=end){
       const r=await request({action:"days",start,end});if(turn!==revision)return;
-      html+='<div class="finance-grid finance-period-total">'+card("Vendas no período",r.total_vendas)+card("Total comercializado",fmt(r.total_comercializado))+card("Repasse (30%)",fmt(r.total_repasse))+card("Lucro (70%)",fmt(r.total_lucro),"finance-green")+'</div>';
+      html+='<div class="finance-grid finance-period-total">'+card("Vendas no período",r.total_vendas)+card("Total comercializado",fmt(r.total_comercializado))+card("Repasse",fmt(r.total_repasse))+card("Lucro",fmt(r.total_lucro),"finance-green")+'</div>';
       html+=(r.dias||[]).map(d=>'<details class="finance-day" data-day="'+esc(d.dia)+'"><summary><div><b>'+esc(dayLabel(d.dia))+'</b><span class="finance-muted">'+esc(d.vendas_realizadas)+' venda(s)</span></div><div class="finance-day-total"><strong>'+fmt(d.comercializado)+'</strong><span class="finance-muted">Repasse: '+fmt(d.repasse)+'</span></div></summary><div class="finance-day-body"><div class="finance-day-items"></div><div class="finance-day-pagination"></div>'+(Number(d.vendas_detalhadas)<Number(d.vendas_realizadas)?'<p class="finance-muted">Parte dos detalhes foi consolidada; os valores permanecem contabilizados.</p>':'')+'</div></details>').join("")||'<p class="finance-muted">Nenhuma venda encontrada neste período.</p>';
     }else html+='<p class="finance-muted">Não há datas deste período dentro do mês vigente.</p>';
     if(old.length)html+='<h3 class="finance-history-title">Meses encerrados</h3>'+old.map(m=>'<button type="button" class="finance-history-month finance-card" data-faction="sales-month" data-month="'+esc(m.mes)+'"><b>'+esc(monthLabel(m.mes))+'</b><span class="finance-muted">Resumo financeiro mensal</span></button>').join("");
@@ -1483,7 +1541,7 @@ async function rhLoadPermissions(){
       if(tab==="ranking"){await renderRanking(turn);return;}
       if(tab==="summary"){
         const r=state.resumo;
-        body.innerHTML='<div class="finance-month-heading"><h3>'+esc(monthLabel(state.mes_atual))+'</h3></div><div class="finance-grid">'+card("Total comercializado",fmt(r.comercializado))+card("Lucro do funcionário",fmt(r.lucro),"finance-green")+card("Repasse total (30%)",fmt(r.repasse))+card("Vendas registradas",r.vendas)+'</div>'+card("Disponível deste mês",fmt(r.disponivel_mes),"finance-gold")+card("Saldo anterior disponível",fmt(r.disponivel_anterior),"finance-gold")+card("Disponível para depositar",fmt(r.disponivel),"finance-gold")+card("Aguardando confirmação",fmt(r.pendente),"finance-gold")+card("Repasse deste mês confirmado",fmt(r.confirmado),"finance-green")+action("Registrar depósito","prepare-deposit",Number(r.disponivel)>0?"":"disabled","primary");
+        body.innerHTML='<div class="finance-month-heading"><h3>'+esc(monthLabel(state.mes_atual))+'</h3></div><div class="finance-grid">'+card("Total comercializado",fmt(r.comercializado))+card("Lucro do funcionário",fmt(r.lucro),"finance-green")+card("Repasse total",fmt(r.repasse))+card("Vendas registradas",r.vendas)+'</div>'+card("Disponível deste mês",fmt(r.disponivel_mes),"finance-gold")+card("Saldo anterior disponível",fmt(r.disponivel_anterior),"finance-gold")+card("Disponível para depositar",fmt(r.disponivel),"finance-gold")+card("Aguardando confirmação",fmt(r.pendente),"finance-gold")+card("Repasse deste mês confirmado",fmt(r.confirmado),"finance-green")+action("Registrar depósito","prepare-deposit",Number(r.disponivel)>0?"":"disabled","primary");
         return;
       }
       const result=await request({action:tab,offset:page,...(tab==="direction"?{status:directionFilter}:{})});if(turn!==revision)return;
@@ -1496,17 +1554,33 @@ async function rhLoadPermissions(){
     }catch(e){if(turn===revision){body.textContent="";status.textContent=e.message;}}
   }
   async function registerSale(){
-    const items=allItems().filter(i=>quantityOf(i.name)>0).map(i=>({name:i.name,quantity:quantityOf(i.name)}));
-    if(!items.length){overlay.hidden=false;await render();return;}
     if(financeSaleBusy)return;
-    const fingerprint=JSON.stringify(items);
-    if(!pendingSale||pendingSale.fingerprint!==fingerprint)pendingSale={fingerprint,key:crypto.randomUUID()};
+    if((!catalogReady()||catalogLoading)&&!pendingSale){toast("Atualize o catálogo antes de registrar a venda.");return;}
+    const items=allItems().filter(i=>quantityOf(i.name)>0).map(i=>({name:i.name,quantity:quantityOf(i.name),price:i.price.toFixed(2)}));
+    if(!items.length&&!pendingSale){overlay.hidden=false;await render();return;}
+    if(!pendingSale){
+      if(items.some(i=>allItems().find(x=>x.name===i.name)?.tag==="NÃO VENDER")){toast("Remova os itens marcados como NÃO VENDER.");return;}
+      pendingSale={items,version:catalogSnapshot?.versao,key:crypto.randomUUID()};
+    }
     financeSaleBusy=true;button.disabled=true;
     try{
-      const r=await request({action:"sale",items,operation:pendingSale.key});
-      financeSaleBusy=false;clearAll();pendingSale=null;toast("Venda registrada com sucesso! Repasse: "+fmt(r.venda.valor_repasse));
-    }catch(e){toast(e.message+" Pedido mantido. Tente novamente.");}
-    finally{financeSaleBusy=false;button.disabled=false;}
+      const r=await request({action:"sale",items:pendingSale.items,version:pendingSale.version,operation:pendingSale.key});
+      if(!r.venda||r.venda.valor_repasse==null)throw new Error("Venda não confirmada.");
+      financeSaleBusy=false;saleUncertain=false;pendingSale=null;clearAll();toast("Venda registrada com sucesso! Repasse: "+fmt(r.venda.valor_repasse));
+      refreshCatalog();
+    }catch(e){
+      if(e.code==="catalog_changed"){
+        pendingSale=null;saleUncertain=false;financeSaleBusy=false;
+        const ok=await refreshCatalog(true);
+        toast(ok?"Os valores foram atualizados. Confira o pedido e registre novamente.":"Catálogo alterado. Atualize os valores antes de registrar.");
+      }else if([400,401,403,404].includes(e.http)&&!saleUncertain){
+        // A generic 409 from the repository may follow a committed sale whose response was lost.
+        // Only explicit validation/auth rejections permit abandoning the operation key.
+        pendingSale=null;toast(e.message+" Pedido mantido.");
+      }else{
+        saleUncertain=true;toast(e.message+" Venda não confirmada. Clique novamente no cifrão para conferir a mesma operação; o pedido está bloqueado.");
+      }
+    }finally{financeSaleBusy=false;button.disabled=false;}
   }
   button.addEventListener("click",registerSale);
   overlay.addEventListener("change",e=>{
@@ -1575,3 +1649,79 @@ async function rhLoadPermissions(){
   });
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!overlay.hidden)close();});
 })();
+
+// Financial administration: roles are revalidated by the API for every request.
+function adminHomeCards(){
+  if(!hpDirectionAccess)return "";
+  return [["prices","clipboard","Tabela de preços","Editar valores de itens e serviços"],["percentage","settings","Percentual de repasse","Alterar o percentual vigente"],["history","fileText","Histórico de alterações","Consultar registros administrativos"]].map(([view,icon,title,desc])=>`<button type="button" class="specialty-card" data-admin-open="${view}"><span class="specialty-card-icon">${categoryIcon(icon)}</span><span class="specialty-card-copy"><strong>${title}</strong><small>${desc}</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`).join("");
+}
+if(hpDirectionAccess){
+  const overlay=document.createElement("div");
+  overlay.className="finance-overlay hp-admin-overlay";overlay.hidden=true;
+  overlay.innerHTML='<section class="finance-modal hp-admin-modal" role="dialog" aria-modal="true" aria-labelledby="hp-admin-title"><header class="finance-header"><div><h2 id="hp-admin-title">Painel Administrativo</h2><p>Hospital do Sul · Direção</p></div><button type="button" class="summary-close" data-admin-action="close" aria-label="Fechar">×</button></header><div class="finance-body hp-admin-body"></div><div class="finance-status" role="status"></div></section>';
+  document.body.append(overlay);
+  const body=overlay.querySelector(".finance-body"),status=overlay.querySelector(".finance-status"),title=overlay.querySelector("h2");
+  let view="",snapshot=null,offset=0,busy=false,opener=null;
+  const labels={prices:"Tabela de preços",percentage:"Percentual de repasse",history:"Histórico de alterações"};
+  const esc=escapeHTML;
+  const button=(label,action,primary=false,disabled=false)=>'<button type="button" class="finance-button '+(primary?"primary":"")+'" data-admin-action="'+action+'" '+(disabled?"disabled":"")+'>'+label+'</button>';
+  function close(){if(busy)return;overlay.hidden=true;body.replaceChildren();status.textContent="";snapshot=null;opener?.focus();}
+  async function run(fn){
+    if(busy)return;busy=true;status.textContent="Aguarde…";body.querySelectorAll("button,input").forEach(e=>e.disabled=true);
+    try{status.textContent=await fn()||"";}catch(e){status.textContent=e.message;}
+    finally{busy=false;body.querySelectorAll("[data-admin-busy]").forEach(e=>e.disabled=e.dataset.adminBusy==="blocked");enableHistoryButtons();}
+  }
+  function editAllowed(){return snapshot.administracao_ativa&&!orderHasItems()&&!catalogLocked();}
+  async function load(page=0){
+    snapshot=await financialRequest({action:"catalog"});
+    if(!snapshot.pode_administrar)throw new Error("Operação exclusiva da direção.");
+    if(!orderHasItems()&&!catalogLocked()){applyCatalogSnapshot(snapshot);syncCatalogNotice();render();}
+    title.textContent=labels[view];
+    if(view==="history"){
+      const h=await financialRequest({action:"admin_history",offset:page});offset=page;
+      const names=new Map(snapshot.itens.map(i=>[i.codigo,i.nome]));
+      body.innerHTML=(h.rows.length?h.rows.map(r=>`<div class="finance-card"><strong>${esc(r.tipo==="repasse"?"Percentual de repasse":names.get(r.item_codigo)||r.item_codigo)}</strong><div class="hp-admin-change">${esc(r.tipo==="repasse"?r.valor_anterior+"%":money(r.valor_anterior))} → <b>${esc(r.tipo==="repasse"?r.valor_novo+"%":money(r.valor_novo))}</b></div><div class="finance-muted">${esc(r.responsavel_nome)} · ${esc(r.responsavel_cargo)} · ${esc(new Date(r.registrado_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}))}</div></div>`).join(""):'<p class="finance-muted">Nenhuma alteração registrada.</p>')+'<div class="finance-actions">'+(page>0?button("Anterior","previous"):"")+(h.more?button("Próxima","next"):"")+'</div>';return;
+    }
+    const allowed=editAllowed();
+    const warning=!snapshot.administracao_ativa?"A administração financeira ainda não foi ativada.":!allowed?"Conclua ou limpe o pedido atual antes de alterar os valores.":"";
+    const attr=' data-admin-busy="'+(allowed?"ready":"blocked")+'" '+(allowed?"":"disabled");
+    const heading='<p class="finance-muted">Versão atual: '+esc(snapshot.versao)+'</p>'+(warning?'<p class="hp-admin-warning">'+esc(warning)+'</p>':"");
+    if(view==="percentage"){
+      body.innerHTML=heading+'<form class="hp-admin-form" novalidate><div class="finance-card"><div class="finance-muted">Percentual vigente</div><strong>'+snapshot.percentual_repasse+'%</strong></div><label>Novo percentual (%)<input name="percentage" type="number" min="1" max="99" step="1" required value="'+snapshot.percentual_repasse+'"'+attr+'></label><p class="finance-muted">O novo percentual será usado somente nas novas vendas. O lucro será calculado automaticamente pelo restante.</p><div class="finance-actions"><button class="finance-button primary" type="submit"'+attr+'>Salvar percentual</button></div></form>';
+    }else{
+      const groups=new Map();
+      for(const item of snapshot.itens){const key=item.categoria+(item.grupo?" · "+item.grupo:"");if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
+      body.innerHTML=heading+'<form class="hp-admin-form" novalidate>'+Array.from(groups,([group,items])=>'<details class="hp-admin-group"><summary>'+esc(group)+' <span class="finance-muted">'+items.length+' itens</span></summary>'+items.map(item=>`<label class="hp-admin-price"><span><b>${esc(item.nome)}</b>${item.aviso?' <span class="service-tag">'+esc(item.aviso)+'</span>':""}<small>Atual: ${money(item.preco)}</small></span><span class="hp-admin-money"><span>R$</span><input aria-label="Preço de ${esc(item.nome)}" name="${esc(item.codigo)}" type="number" min="0.01" max="9999999999.99" step="0.01" required value="${esc(item.preco)}"${attr}></span></label>`).join("")+'</details>').join("")+'<div class="finance-actions"><button class="finance-button primary" type="submit"'+attr+'>Salvar alterações</button></div></form>';
+    }
+  }
+  function enableHistoryButtons(){body.querySelectorAll("[data-admin-action]").forEach(e=>e.disabled=false);}
+  document.addEventListener("click",e=>{const b=e.target.closest("[data-admin-open]");if(!b||!overlay.hidden)return;opener=b;view=b.dataset.adminOpen;overlay.hidden=false;body.replaceChildren();title.textContent=labels[view];overlay.querySelector(".summary-close").focus();run(()=>load());});
+  overlay.addEventListener("click",e=>{if(e.target===overlay){close();return;}const b=e.target.closest("[data-admin-action]");if(!b||busy)return;const a=b.dataset.adminAction;if(a==="close")close();if(a==="previous"||a==="next")run(()=>load(Math.max(0,offset+(a==="next"?50:-50)))).then(enableHistoryButtons);});
+  overlay.addEventListener("submit",e=>{
+    if(!e.target.matches(".hp-admin-form"))return;e.preventDefault();if(busy||!snapshot||!editAllowed())return;
+    const form=e.target,prices={},changes=[];
+    let percentage=null;
+    if(view==="percentage"){
+      const n=Number(form.elements.percentage.value);
+      if(!Number.isInteger(n)||n<1||n>99){status.textContent="Informe um percentual inteiro de 1 a 99.";return;}
+      if(n!==snapshot.percentual_repasse){percentage=n;changes.push(snapshot.percentual_repasse+"% → "+n+"%");}
+    }else{
+      for(const item of snapshot.itens){
+        const input=form.elements[item.codigo],n=Number(input.value);
+        if(!input.checkValidity()||!Number.isFinite(n)||n<=0||n>9999999999.99){status.textContent="Confira o preço de "+item.nome;input.closest("details").open=true;input.focus();return;}
+        if(cents(n)!==cents(item.preco)){prices[item.codigo]=n.toFixed(2);changes.push(item.nome+": "+money(item.preco)+" → "+money(n));}
+      }
+    }
+    if(!changes.length){status.textContent="Nenhuma alteração informada.";return;}
+    if(!confirm("Confirma as alterações abaixo?\n\n"+changes.join("\n")+"\n\nOs registros anteriores permanecerão intactos."))return;
+    run(async()=>{
+      try{const r=await financialRequest({action:"admin_update",version:snapshot.versao,prices,percentage});await load();return r.alteracoes+" alteração(ões) salva(s).";}
+      catch(err){await load().catch(()=>{});return err.message+" Confira os valores atuais e o histórico antes de tentar novamente.";}
+    });
+  });
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!overlay.hidden){e.preventDefault();close();}});
+}
+if(hpFinancialAccess){
+  refreshCatalog();
+  setInterval(()=>{if(!orderHasItems()&&!catalogLocked()&&!document.hidden&&!document.querySelector(".hp-admin-overlay:not([hidden])"))refreshCatalog();},60000);
+}

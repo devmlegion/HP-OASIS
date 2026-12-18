@@ -96,6 +96,47 @@ def document_components(content,attachments,color=DOCUMENT_COLOR,icon="📄"):
     return {"flags":COMPONENTS_V2,"components":[{"type":17,"accent_color":color,"components":children}],
             "allowed_mentions":{"parse":[]},"attachments":attachments}
 
+def text_components(payload):
+    """Use the same ordered native container as PDF messages, without an empty file area."""
+    embeds=payload.get("embeds",[])
+    if len(embeds)!=1:
+        raise DeliveryError("Formato de comunicado incompatível.")
+    e=embeds[0]
+    sections=["**"+e["title"]+"**"]
+    fields=[f"**{f['name']}:** {f['value']}" for f in e.get("fields",[])]
+    if fields:sections.append("\n".join(fields))
+    if e.get("description"):sections.append(e["description"])
+    body="\n\n".join(sections)
+    if len(body)>4000:raise DeliveryError("Comunicado muito longo para publicação.")
+    return {"flags":COMPONENTS_V2,"components":[{"type":17,"accent_color":e["color"],
+            "components":[{"type":10,"content":body},{"type":14,"divider":True,"spacing":1},
+                          {"type":10,"content":"-# Hospital do Sul • SIS-HPSUL"}]}],
+            "allowed_mentions":{"parse":[]}}
+
+def text_components_acknowledged(result,payload):
+    try:
+        containers=result["components"]
+        expected=payload["components"][0]
+        return (bool(result["flags"]&COMPONENTS_V2) and len(containers)==1
+                and containers[0]["type"]==17 and containers[0]["accent_color"]==expected["accent_color"]
+                and [c["type"] for c in containers[0]["components"]]==[10,14,10]
+                and all(a["content"]==b["content"] for a,b in zip(containers[0]["components"],expected["components"]) if b["type"]==10))
+    except (KeyError,TypeError,IndexError,AttributeError):return False
+
+def prepare_text_publication(dest,mid,payload,opener):
+    """Do not convert already-published legacy messages or create replacement messages."""
+    if mid:
+        req=Request(dest,headers={"User-Agent":"HP-OASIS-RP/1.0"},method="GET")
+        with opener(req,timeout=8) as response:
+            previous=json.loads(response.read())
+        if str(previous.get("id",""))!=str(mid):
+            raise DeliveryError("Mensagem original não confirmada.")
+        if not previous.get("flags",0)&COMPONENTS_V2:
+            return dest,payload
+        if previous.get("attachments") or any(c.get("type")==13 for box in previous.get("components",[]) for c in box.get("components",[])):
+            raise DeliveryError("Comunicado possui anexos; requer conferência.")
+    return components_url(dest),text_components(payload)
+
 def component_file_attachments(result):
     """Discord V2 may expose the PDF only in the File component, not attachments."""
     if not isinstance(result,dict) or not isinstance(result.get("flags"),int) or not result["flags"]&COMPONENTS_V2:
@@ -202,10 +243,11 @@ def send_training_failure(actor,key,values,opener=urlopen):
              f"**Data e hora do envio:** {datetime.now(TZ).strftime('%d/%m/%Y às %H:%M')}\n"
              "Solicitamos que o aluno retorne para uma nova tentativa do curso.")
     if len(content)>1800:raise ValueError("Parecer muito longo.")
-    req=Request(webhook_url("SOLICITACOES_CURSOS"),data=json.dumps({"embeds":[document_embed(content,0xD14B4B,"❌")],"allowed_mentions":{"parse":[]}},ensure_ascii=False).encode(),headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
+    payload=text_components({"embeds":[document_embed(content,0xD14B4B,"❌")]})
+    req=Request(components_url(webhook_url("SOLICITACOES_CURSOS")),data=json.dumps(payload,ensure_ascii=False).encode(),headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
     try:
         with opener(req,timeout=18) as response:result=json.loads(response.read())
-        if not result.get("id"):raise DeliveryError("O Discord não confirmou o parecer.")
+        if not result.get("id") or not text_components_acknowledged(result,payload):raise DeliveryError("O Discord não confirmou o parecer. Verifique o canal antes de reenviar.")
         return {"ok":True,"message":"Parecer enviado ao Discord."}
     except HTTPError as e:
         if e.code==429:raise DeliveryError("O Discord está limitando os envios. Aguarde antes de tentar novamente.") from None

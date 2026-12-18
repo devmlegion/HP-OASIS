@@ -5,7 +5,7 @@ from urllib.parse import urlsplit,urlunsplit
 from urllib.error import HTTPError,URLError
 from uuid import uuid4
 from discord_documents import webhook_url,_plain_text,DeliveryError,document_embed,document_components,COMPONENTS_V2,components_url,components_acknowledged,component_file_attachments
-from repasse_pdf import render_receipt,number,money,date
+from repasse_pdf import render_receipt,number,money,date,receipt_composition,receipt_percentage_label
 
 class UncertainDelivery(DeliveryError):pass
 
@@ -26,6 +26,7 @@ def call(url,method="GET",payload=None,files=(),opener=urlopen):
     except (URLError,OSError,ValueError):raise UncertainDelivery("Não foi possível confirmar o envio ao Discord.") from None
 
 def publish(row,opener=urlopen):
+    composition=receipt_composition(row)
     url=webhook_url("FINANCEIRO");mid=row.get("discord_mensagem_id")
     old=[];v2=True
     if mid:
@@ -45,7 +46,11 @@ def publish(row,opener=urlopen):
         attachments.append({"id":len(files),"filename":filename});files.append((filename,render_receipt(row,confirmed)))
     status={"pendente":"Aguardando confirmação","confirmado":"Confirmado","recusado":"Recusado","devolvido":"Devolvido automaticamente"}[row["status"]]
     safe=_plain_text
-    content=f"**Comprovante de repasse — {number(row)}**\n**Funcionário:** {safe(row['funcionario_nome'])}\n**Cargo:** {safe(row['funcionario_cargo'])}\n**Valor do depósito:** {money(row['valor_deposito'])}\n**Registro:** {date(row['solicitado_em'])}\n**Situação:** {status}"
+    content=f"**Comprovante de repasse — {number(row)}**\n**Funcionário:** {safe(row['funcionario_nome'])}\n**Cargo:** {safe(row['funcionario_cargo'])}\n**Valor do depósito:** {money(row['valor_deposito'])}\n**Percentual de repasse:** {receipt_percentage_label(composition)}\n**Registro:** {date(row['solicitado_em'])}\n**Situação:** {status}"
+    if len(composition)==2:
+        content+="\n**Composição do repasse:** "+" · ".join(f"{rate}%: {money(repasse)}" for rate,_,repasse in composition)
+    elif len(composition)>2:
+        content+="\n**Composição do repasse:** Consulte o detalhamento no PDF."
     if row.get("numero_comprovante_origem") is not None:
         content+=f"\n**Reapresentação de:** HPOASIS-REP-{int(row['numero_comprovante_origem']):06d} — depósito já declarado."
     if row["status"] in ("confirmado","recusado"):content+=f"\n**Responsável:** {safe(row['responsavel_nome'])} - {safe(row['responsavel_cargo'])}\n**Análise:** {date(row['analisado_em'])}"

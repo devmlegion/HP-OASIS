@@ -4,7 +4,7 @@ from urllib.error import HTTPError,URLError
 from urllib.parse import urlsplit,urlunsplit
 from urllib.request import Request,urlopen
 from uuid import uuid4
-from discord_documents import webhook_url,DeliveryError,COMPONENTS_V2,components_url,components_acknowledged
+from discord_documents import webhook_url,DeliveryError,COMPONENTS_V2,components_url,components_acknowledged,prepare_text_publication,text_components_acknowledged
 from supabase_repository import RepositoryError
 
 def publish(row, payload, opener=urlopen, url=None, pdf=None):
@@ -14,6 +14,10 @@ def publish(row, payload, opener=urlopen, url=None, pdf=None):
     if mid and not re.fullmatch(r"[0-9]{17,20}",str(mid)):
         raise DeliveryError("Identificador de mensagem inválido.")
     dest=urlunsplit((parts.scheme,parts.netloc,parts.path.rstrip("/")+(f"/messages/{mid}" if mid else ""),"wait=true" if not mid else "",""))
+    text_v2=False
+    if row.get("discord_canal_separado") and pdf is None and not payload.get("flags",0)&COMPONENTS_V2:
+        dest,payload=prepare_text_publication(dest,mid,payload,opener)
+        text_v2=bool(payload.get("flags",0)&COMPONENTS_V2)
     headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"}
     data=json.dumps(payload,ensure_ascii=False).encode()
     if pdf is not None:
@@ -34,7 +38,9 @@ def publish(row, payload, opener=urlopen, url=None, pdf=None):
     new_id=str(result.get("id","")) if isinstance(result,dict) else ""
     if not re.fullmatch(r"[0-9]{17,20}",new_id) or (mid and new_id!=str(mid)):
         raise ValueError("Discord did not acknowledge message")
-    if v2 and not components_acknowledged(result,payload.get("attachments",[])):
+    if text_v2 and not text_components_acknowledged(result,payload):
+        raise ValueError("Discord did not acknowledge text layout")
+    if v2 and not text_v2 and not components_acknowledged(result,payload.get("attachments",[])):
         raise ValueError("Discord did not acknowledge certificate layout")
     if pdf is not None and not v2 and not any(a.get("filename")==filename for a in result.get("attachments",[])):
         raise ValueError("Discord did not acknowledge certificate")

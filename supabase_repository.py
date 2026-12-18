@@ -13,6 +13,9 @@ from uuid import UUID
 class RepositoryError(Exception):
     pass
 
+class CatalogConflict(RepositoryError):
+    """A known SQL rejection, not an uncertain network outcome."""
+
 class SupabaseRepository:
     def __init__(self, url=None, key=None, opener=urlopen):
         self.url=(url or os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL") or "").rstrip("/")
@@ -38,7 +41,19 @@ class SupabaseRepository:
         req=Request(url,data=data,headers=headers,method="POST" if data is not None else "GET")
         try:
             with self.opener(req,timeout=15) as response:return json.loads(response.read())
-        except (HTTPError,OSError,ValueError):
+        except HTTPError as exc:
+            if resource in ("rpc/hp_repasse_venda_configurada","rpc/hp_repasse_venda","rpc/hp_admin_alterar_financeiro") and exc.code==400:
+                try:
+                    detail=json.loads(exc.read(8192))
+                    if detail.get("code")=="P0001" and detail.get("message") in (
+                        "Precos ou percentual alterados; atualize o pedido",
+                        "Configuracao alterada; atualize o painel",
+                        "Painel desatualizado; recarregue antes de registrar"):
+                        raise CatalogConflict("Preços ou percentual alterados. Atualize o pedido ou painel antes de continuar.") from None
+                except (ValueError, OSError, AttributeError):
+                    pass
+            raise RepositoryError("Não foi possível acessar o histórico no Supabase.") from None
+        except (OSError,ValueError):
             # Never expose credentials, URL, or private database error details.
             raise RepositoryError("Não foi possível acessar o histórico no Supabase.") from None
 

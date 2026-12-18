@@ -11,7 +11,7 @@ from render_document import render_document,TZ,STYLES,SECOND,MAPS
 from datetime import datetime
 from history_service import history_action
 from repasse_service import finance_action
-from supabase_repository import RepositoryError,SupabaseRepository
+from supabase_repository import RepositoryError,CatalogConflict,SupabaseRepository
 from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details,send_training_failure
 from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES
 from training_documents import COURSES,render_certificate,validate_fields as validate_training
@@ -283,6 +283,7 @@ class handler(BaseHTTPRequestHandler):
         except AuthError as e:
             return self.auth_failure(e)
         except PermissionError as e:return self.json(403,{"message":str(e)})
+        except CatalogConflict as e:return self.json(409,{"message":str(e),"code":"catalog_changed"})
         except RepositoryError as e:return self.json(409,{"message":str(e)})
         except DeliveryError as e:return self.json(502,{"message":str(e)})
         except (ValueError,TypeError,KeyError) as e:return self.json(400,{"message":str(e)})

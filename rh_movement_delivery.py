@@ -4,7 +4,7 @@ from urllib.error import HTTPError,URLError
 from urllib.parse import urlsplit,urlunsplit
 from urllib.request import Request,urlopen
 from uuid import uuid4
-from discord_documents import webhook_url,DeliveryError
+from discord_documents import webhook_url,DeliveryError,COMPONENTS_V2,prepare_text_publication,text_components_acknowledged
 from supabase_repository import RepositoryError
 
 def publish(row, payload, opener=urlopen, url=None):
@@ -14,6 +14,7 @@ def publish(row, payload, opener=urlopen, url=None):
     if mid and not re.fullmatch(r"[0-9]{17,20}",str(mid)):
         raise DeliveryError("Identificador de mensagem inválido.")
     dest=urlunsplit((parts.scheme,parts.netloc,parts.path.rstrip("/")+(f"/messages/{mid}" if mid else ""),"wait=true" if not mid else "",""))
+    dest,payload=prepare_text_publication(dest,mid,payload,opener)
     req=Request(dest,data=json.dumps(payload,ensure_ascii=False).encode(),
         headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"},
         method="PATCH" if mid else "POST")
@@ -22,6 +23,8 @@ def publish(row, payload, opener=urlopen, url=None):
     new_id=str(result.get("id","")) if isinstance(result,dict) else ""
     if not re.fullmatch(r"[0-9]{17,20}",new_id) or (mid and new_id!=str(mid)):
         raise ValueError("Discord did not acknowledge message")
+    if payload.get("flags",0)&COMPONENTS_V2 and not text_components_acknowledged(result,payload):
+        raise ValueError("Discord did not acknowledge text layout")
     return new_id
 
 def deliver(repo,row,embed,publisher=publish):
