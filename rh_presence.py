@@ -1,9 +1,11 @@
 """Short-lived panel presence, independent of attendance or financial records."""
 from datetime import datetime,timezone
 import re,time
+from urllib.request import urlopen
 from discord_auth import seal,unseal,AuthError
 from rh_identity import synchronize,public_identity,ROLE_NAMES
 from supabase_repository import SupabaseRepository,RepositoryError
+from rh_notifications import consult,acknowledge
 
 def identity(actor):
     uid=actor.get("discord_id")
@@ -29,12 +31,25 @@ def authorize(config,actor,repo=None):
 def presence_action(config,payload,actor,repo=None):
     uid,expires=identity(actor)
     action=payload.get("action")
-    if action=="heartbeat" and set(payload)=={"action"}:
+    if action=="notifications_list" and set(payload)<={"action","offset"}:
+        return consult(repo or SupabaseRepository(),actor,payload.get("offset",0))
+    if action=="notifications_ack" and set(payload)=={"action","id"}:
+        return acknowledge(repo or SupabaseRepository(),actor,payload["id"])
+    if action=="heartbeat" and (set(payload)=={"action"} or (set(payload)=={"action","notifications"} and payload.get("notifications") is True)):
+        provided_repo=repo
         repo=repo or SupabaseRepository()
         result=repo._request("rpc/hp_rh_presenca_sinal",payload={"p_func":uid,
             "p_sessao_expira":datetime.fromtimestamp(expires,timezone.utc).isoformat()})
         if type(result) is not bool:raise RepositoryError("Não foi possível confirmar a presença.")
-        return {"ok":result}
+        response={"ok":result}
+        if payload.get("notifications") is True:
+            try:
+                notification_repo=provided_repo or SupabaseRepository(opener=lambda req,timeout:urlopen(req,timeout=min(timeout,4)))
+                response["notifications"]=consult(notification_repo,actor)
+            except RepositoryError:
+                # Presence remains independent of a temporary notification error.
+                pass
+        return response
     if action!="snapshot" or set(payload)!={"action","ticket"}:
         raise ValueError("Operação de presença inválida.")
     ticket=payload["ticket"]

@@ -1905,3 +1905,41 @@ body::before { opacity: .025; }
 .hp-admin-change{margin:8px 0;font-variant-numeric:tabular-nums}
 .catalog-retry{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:18px;color:var(--muted)}
 @media(max-width:600px){.hp-admin-form .hp-admin-price{grid-template-columns:minmax(0,1fr) minmax(100px,135px)}.hp-admin-group{padding:0 10px}}
+
+/* Avisos de cursos — contadores compactos e caixa de notificações do RH. */
+.rh-notice-badge{
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+  min-width:21px;height:21px;padding:0 5px;border-radius:999px;
+  background:#c52d3d;color:#fff;font:700 11px/1 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;white-space:nowrap
+}
+.rh-notice-badge[hidden],.rh-notice-toast[hidden]{display:none!important}
+.category-nav-item:has(.rh-notice-badge:not([hidden])){gap:6px}
+.category-nav-item:has(.rh-notice-badge:not([hidden])) .category-nav-name{overflow-wrap:anywhere}
+.rh-service-card:has(.rh-notice-badge:not([hidden])){gap:8px}
+.rh-notice-inbox{border:1px solid var(--border);border-radius:10px;margin:0 0 14px;background:var(--surface-light);overflow:hidden}
+.rh-notice-inbox>summary{display:flex;align-items:center;gap:9px;cursor:pointer;padding:12px;font-size:13px;font-weight:750;list-style:none;color:var(--text)}
+.rh-notice-inbox>summary::-webkit-details-marker{display:none}
+.rh-notice-inbox>summary::after{content:"+";margin-left:auto;color:var(--accent);font-size:19px;line-height:1}
+.rh-notice-inbox[open]>summary::after{content:"−"}
+.rh-notice-list{padding:10px;border-top:1px solid var(--border)}
+.rh-notice-row{background:var(--surface);padding:10px}
+.rh-notice-row p{font-size:13px;margin:6px 0;overflow-wrap:anywhere}
+.rh-notice-row:last-child{margin-bottom:0}
+.rh-notice-row .finance-row{margin-top:0}
+.rh-notice-toast{
+  position:fixed;z-index:805;right:18px;bottom:18px;display:flex;align-items:flex-start;
+  gap:10px;width:min(350px,calc(100vw - 24px));padding:14px;
+  background:var(--surface);color:var(--text);border:1px solid var(--border);
+  border-left:4px solid var(--accent);border-radius:12px;box-shadow:0 8px 30px #0005
+}
+.rh-notice-toast-icon{font-size:20px;flex:none}
+.rh-notice-toast-copy{flex:1;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.rh-notice-toast-copy p{color:var(--muted);font-size:12px;margin:5px 0 9px;line-height:1.4}
+.rh-notice-toast-copy button,.rh-notice-toast-close{background:transparent;color:var(--accent);border:0;font:inherit;font-weight:700;cursor:pointer}
+.rh-notice-toast-close{font-size:20px;line-height:1;color:var(--muted);padding:3px 4px}
+@media(max-width:600px){
+  .rh-notice-toast{right:12px;bottom:calc(12px + env(safe-area-inset-bottom));padding:12px}
+  .rh-notice-list{padding:8px}
+  .rh-notice-row .finance-actions{gap:6px}
+}

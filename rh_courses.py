@@ -39,7 +39,7 @@ def instant(value):
     if d.tzinfo is None:raise RepositoryError("Data do curso inválida.")
     return d
 
-def public_course(row,current=None,actor=None,instructor=False):
+def public_course(row,current=None,actor=None,instructor=False,can_instruct=True):
     code=row["curso_codigo"]
     if code not in COURSES or row["situacao"] not in STATES:
         raise RepositoryError("Solicitação de curso inválida.")
@@ -58,7 +58,7 @@ def public_course(row,current=None,actor=None,instructor=False):
     if instructor:
         uid=actor["discord_id"]
         owner=row.get("instrutor_discord_id")
-        can_act=row["funcionario_discord_id"]!=uid and (not owner or owner==uid)
+        can_act=can_instruct and row["funcionario_discord_id"]!=uid and (not owner or owner==uid)
         certificate_pending=separate and bool(row.get("certificado_emitido_em")) and not row.get("discord_certificado_publicado_em") and not row.get("discord_certificado_entrega_incerta")
         result.update(funcionario_nome=row["funcionario_nome"],funcionario_id_cidade=row["funcionario_id_cidade"],
             funcionario_cargo=row["funcionario_cargo"],pode_confirmar=can_act and state=="pendente" and instant(row["pretendido_em"])>now,
@@ -273,11 +273,11 @@ def course_options(repo,uid,available):
     return result
 
 def courses_action(payload,actor,repo=None,current=None):
-    allowed={"course_list":{"action","offset"},"course_request":{"action","curso","pretendido","chave"},
+    allowed={"course_list":{"action","offset","id"},"course_request":{"action","curso","pretendido","chave"},
         "course_response":{"action","id","acao"},
         "course_publish":{"action","id","destino"},
         "course_certificate":{"action","id","fonte"},
-        "course_instructor_list":{"action","offset","curso"},
+        "course_instructor_list":{"action","offset","curso","id"},
         "course_analyze":{"action","id","acao","novo_horario","observacao"},
         "course_complete":{"action","id","resultado","observacao"}}
     action=payload.get("action")
@@ -325,9 +325,11 @@ def courses_action(payload,actor,repo=None,current=None):
     if action=="course_list":
         offset=payload.get("offset",0)
         if type(offset) is not int or not 0<=offset<=1000000:raise ValueError("Página inválida.")
-        rows=repo._request("rh_solicitacoes_cursos",{"funcionario_discord_id":"eq."+uid,"select":SELECT,
-            "order":"registrado_em.desc,id.desc","limit":PAGE+1,"offset":offset})
-        if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=uid for r in rows):
+        params={"funcionario_discord_id":"eq."+uid,"select":SELECT,
+            "order":"registrado_em.desc,id.desc","limit":PAGE+1,"offset":offset}
+        if payload.get("id") is not None:params.update(id="eq."+identifier(payload["id"]),offset=0,limit=1)
+        rows=repo._request("rh_solicitacoes_cursos",params)
+        if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=uid or (payload.get("id") is not None and r.get("id")!=identifier(payload["id"])) for r in rows):
             raise RepositoryError("Não foi possível confirmar as solicitações.")
         return {"identity":identity,"cursos":course_options(repo,uid,available),"hoje":current.astimezone(TZ).date().isoformat(),
             "rows":[public_course(r,current) for r in rows[:PAGE]],"next_offset":offset+PAGE if len(rows)>PAGE else None}
@@ -362,19 +364,23 @@ def observation(value,required=False):
 
 def instructor_action(payload,actor,identity,repo,current):
     authorized=sorted(c for c in identity["permissoes"]["instrutor_cursos"] if c in COURSES)
-    if not authorized:raise PermissionError("Acesso exclusivo aos instrutores autorizados.")
     action=payload["action"];uid=actor["discord_id"]
+    direction=identity["permissoes"].get("acompanhar_cursos",False)
+    if not authorized and not (direction and action=="course_instructor_list"):raise PermissionError("Acesso exclusivo aos instrutores autorizados.")
     if action=="course_instructor_list":
+        visible=sorted(COURSES) if direction else authorized
         offset=payload.get("offset",0);code=payload.get("curso")
         if type(offset) is not int or not 0<=offset<=1000000:raise ValueError("Página inválida.")
-        if code and code not in authorized:raise PermissionError("Curso não autorizado.")
-        selection=[code] if code else authorized
-        rows=repo._request("rh_solicitacoes_cursos",{"curso_codigo":"in.("+",".join(selection)+")",
-            "select":SELECT,"order":"registrado_em.desc,id.desc","offset":offset,"limit":PAGE+1})
-        if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection for r in rows):
+        if code and code not in visible:raise PermissionError("Curso não autorizado.")
+        selection=[code] if code else visible
+        params={"curso_codigo":"in.("+",".join(selection)+")",
+            "select":SELECT,"order":"registrado_em.desc,id.desc","offset":offset,"limit":PAGE+1}
+        if payload.get("id") is not None:params.update(id="eq."+identifier(payload["id"]),offset=0,limit=1)
+        rows=repo._request("rh_solicitacoes_cursos",params)
+        if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection or (payload.get("id") is not None and r.get("id")!=identifier(payload["id"])) for r in rows):
             raise RepositoryError("Não foi possível confirmar as solicitações do curso.")
-        return {"identity":identity,"cursos":[{"codigo":c,"nome":COURSES[c][0]} for c in authorized],
-            "hoje":current.astimezone(TZ).date().isoformat(),"rows":[public_course(r,current,actor,True) for r in rows[:PAGE]],
+        return {"identity":identity,"cursos":[{"codigo":c,"nome":COURSES[c][0]} for c in visible],
+            "hoje":current.astimezone(TZ).date().isoformat(),"rows":[public_course(r,current,actor,True,can_instruct=r["curso_codigo"] in authorized) for r in rows[:PAGE]],
             "next_offset":offset+PAGE if len(rows)>PAGE else None}
     sid=identifier(payload.get("id"))
     # Recheck the target on the server before calling the transactional RPC. The
