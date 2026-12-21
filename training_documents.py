@@ -6,11 +6,16 @@ from specialty_fonts import STYLES,font_path,course_fonts
 from discord_documents import MAX_PDF_BYTES
 
 TEMPLATES=Path(__file__).resolve().parent/"assets"/"pdf"/"templates"
-COURSES={"trainingAero":"Formação de Aeromédico","trainingSoc":"Formação de Socorrista"}
+COURSES={"trainingAero":"Formação de Aeromédico","trainingSoc":"Formação de Socorrista","trainingGam":"Formação no GAM"}
+
+def gam_template_ready():
+    path=TEMPLATES/"trainingGam.pdf"
+    return path.is_file() and path.stat().st_size<MAX_PDF_BYTES
 
 def validate_fields(key,values,actor):
     if key not in COURSES or not isinstance(values,dict):raise ValueError("Curso inválido.")
     choices=course_fonts(key,actor.get("signature_roles",[]))
+    if key=="trainingGam" and not gam_template_ready():raise ValueError("Timbrado do GAM ainda indisponível.")
     cleaned={}
     for field,limit in (("nome",110),("id",40),("medico_nome",100),("medico_fonte",60),("resultado",15)):
         v=values.get(field)
@@ -39,8 +44,12 @@ def render_certificate(key,values,actor):
             fontname="hp"+style.replace("_","")
             page.insert_font(fontname=fontname,fontfile=str(path))
             page.insert_text((x-font.text_length(value,fontsize=size)/2,y),value,fontname=fontname,fontsize=size,color=color,overlay=True)
-        text(values["nome"],"bold",297.64,190,300,22,(.09,.16,.24))
-        text(values["medico_nome"],STYLES[values["medico_fonte"]],161,335,145,25,(0,0,0))
+        if key=="trainingGam":
+            text(values["nome"],"bold",297.64,190,300,22,(.09,.16,.24))
+            text(values["medico_nome"],STYLES[values["medico_fonte"]],171.74,335,155,25,(0,0,0))
+        else:
+            text(values["nome"],"bold",297.64,190,300,22,(.09,.16,.24))
+            text(values["medico_nome"],STYLES[values["medico_fonte"]],161,335,145,25,(0,0,0))
         doc.set_metadata({"title":"Hospital do Sul — "+COURSES[key],"subject":"Certificado fictício para FiveM Roleplay","author":"Hospital do Sul OASIS"})
         doc.subset_fonts()
         pdf=doc.tobytes(garbage=4,deflate=True)

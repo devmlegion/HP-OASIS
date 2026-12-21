@@ -14,13 +14,14 @@ from repasse_service import finance_action
 from supabase_repository import RepositoryError,CatalogConflict,SupabaseRepository
 from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details,send_training_failure
 from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES
-from training_documents import COURSES,render_certificate,validate_fields as validate_training
+from training_documents import COURSES,render_certificate,validate_fields as validate_training,gam_template_ready
 from specialty_fonts import signature_options as role_signature_options,course_fonts
 from rh_identity import synchronize as rh_synchronize, public_identity as rh_public_identity
 from rh_absences import absence_action
 from rh_courses import courses_action
 from rh_records import record_action,staff_board
 from rh_movements import movement_action
+from rh_admissions import admissions_action
 from rh_presence import presence_action,grant as presence_grant,authorize as presence_authorize
 
 ROUTES={
@@ -72,7 +73,7 @@ def validate_signature_access(values,actor):
             if value not in STYLES:raise ValueError("Escolha uma fonte válida para a assinatura.")
             if value not in allowed:raise PermissionError("Fonte de assinatura não autorizada para seu cargo.")
 
-def panel_script(source,access,signature_roles=()):
+def panel_script(source,access,signature_roles=(),rh_direction=False):
     if access not in ("admin","pharmacy","instructor"):raise AuthError("Acesso não autorizado.",403)
     if access in ("pharmacy","instructor"):
         # Never send the restricted prices, catalog or document routines to FarmáciaHP.
@@ -86,11 +87,12 @@ def panel_script(source,access,signature_roles=()):
         if n!=1:raise ValueError("Estrutura do catálogo inválida.")
         source=source.split("// Financeiro HP: independent",1)[0]
     roles=list(signature_roles)
-    courses=[{"key":key,"title":title,"fonts":list(course_fonts(key,roles))} for key,title in COURSES.items() if {"trainingAero":"aero","trainingSoc":"soc"}[key] in roles]
+    courses=[{"key":key,"title":title,"fonts":list(course_fonts(key,roles))} for key,title in COURSES.items() if {"trainingAero":"aero","trainingSoc":"soc","trainingGam":"soc"}[key] in roles and (key!="trainingGam" or gam_template_ready())]
     header="const HP_ACCESS_LEVEL = "+json.dumps(access)+";\nconst HP_SIGNATURE_ROLES = "+json.dumps(roles)+";\n"
     if access=="admin":
         header+="const HP_SIGNATURE_OPTIONS = "+json.dumps(signature_options({"access":access,"signature_roles":roles}),ensure_ascii=False)+";\n"
     header+="const HP_COURSES = "+json.dumps(courses,ensure_ascii=False)+";\n"
+    header+="const HP_RH_DIRECTION = "+json.dumps(bool(rh_direction or set(roles)&{"director","directress"}))+";\n"
     return header+source
 
 class handler(BaseHTTPRequestHandler):
@@ -148,7 +150,7 @@ class handler(BaseHTTPRequestHandler):
                 filename,ctype=filenames[route]
                 source=(ROOT/filename).read_text(encoding="utf-8")
                 if route=="panel":source=panel_html(source,actor["access"])
-                if route=="script":source=panel_script(source,actor["access"],actor["signature_roles"])
+                if route=="script":source=panel_script(source,actor["access"],actor["signature_roles"],actor.get("rh_direction",False))
                 return self.reply(200,source,ctype)
             if route=="session":
                 return self.json(200,self.current(config))
@@ -201,6 +203,8 @@ class handler(BaseHTTPRequestHandler):
                     result=courses_action(payload,actor)
                     if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
                     return self.json(200,result)
+                if payload.get("action") in ("admissions_list","admissions_ack"):
+                    return self.json(200,admissions_action(payload,actor))
                 if payload.get("action") in ("my_record","staff_record"):
                     return self.json(200,record_action(payload,actor))
                 if payload.get("action")=="staff_board":

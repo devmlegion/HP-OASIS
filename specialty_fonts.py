@@ -45,7 +45,7 @@ def signature_options(access,roles):
     return options
 
 def course_fonts(course,roles):
-    role={"trainingAero":"aero","trainingSoc":"soc"}.get(course)
+    role={"trainingAero":"aero","trainingSoc":"soc","trainingGam":"soc"}.get(course)
     if role is None or role not in roles:
         raise PermissionError("Acesso restrito ao instrutor deste curso.")
     # Each certificate uses its own three fonts.

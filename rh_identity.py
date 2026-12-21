@@ -11,8 +11,10 @@ ROLE_NAMES = {
     "coordenador_medico": "Coordenador Médico",
     "medico_especialista": "Médico Especialista",
     "psicologo": "Psicólogo", "obstetra": "Obstetra", "pediatra": "Pediatra",
-    "medico_residente": "Médico Residente", "socorrista": "Socorrista",
-    "aeromedico": "Aeromédico", "enfermeiro": "Enfermeiro(a)",
+    "cirurgiao": "Cirurgião", "anestesista": "Anestesista",
+    "medico_residente": "Médico Residente",
+    "instrutor_aeromedico": "Instrutor Aeromédico", "instrutor_socorrista": "Instrutor Socorrista",
+    "socorrista": "Socorrista", "gam": "GAM", "aeromedico": "Aeromédico(a)", "enfermeiro": "Enfermeiro(a)",
     "auxiliar_enfermagem": "Auxiliar de Enfermagem", "jovem_aprendiz": "Jovem Aprendiz",
 }
 MANAGERS = {"diretor", "diretora", "medico_administrativo"}
@@ -97,7 +99,7 @@ def public_identity(row, actor):
     active = row.get("situacao") in ("ativo", "ausente")
     professional = role != "jovem_aprendiz"
     signatures = set(actor.get("signature_roles", ()))
-    courses = (["aeromedico"] if "aero" in signatures else []) + (["socorrista"] if "soc" in signatures else [])
+    courses = (["aeromedico"] if "aero" in signatures else []) + (["socorrista","gam"] if "soc" in signatures else [])
     return {"nome": row["nome"], "id_cidade": row["id_cidade"], "cargo": ROLE_NAMES[role],
             "situacao": row["situacao"], "data_admissao": row.get("data_admissao"),
             "permissoes": {"ausencias": active, "ficha": True,

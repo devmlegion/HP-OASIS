@@ -9,7 +9,7 @@ from supabase_repository import RepositoryError
 
 def publish(row, payload, opener=urlopen, url=None, pdf=None):
     """Return Discord's acknowledged message ID, preserving the original channel message."""
-    parts=urlsplit(url or webhook_url({"aeromedico":"AEROMEDICO","socorrista":"SOCORRISTA"}[row["curso_codigo"]]))
+    parts=urlsplit(url or webhook_url({"aeromedico":"AEROMEDICO","socorrista":"SOCORRISTA","gam":"GAM"}[row["curso_codigo"]]))
     mid=row.get("discord_mensagem_id")
     if mid and not re.fullmatch(r"[0-9]{17,20}",str(mid)):
         raise DeliveryError("Identificador de mensagem inválido.")
@@ -21,7 +21,7 @@ def publish(row, payload, opener=urlopen, url=None, pdf=None):
     headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"}
     data=json.dumps(payload,ensure_ascii=False).encode()
     if pdf is not None:
-        filename={"aeromedico":"certificado-aeromedico.pdf","socorrista":"certificado-socorrista.pdf"}[row["curso_codigo"]]
+        filename={"aeromedico":"certificado-aeromedico.pdf","socorrista":"certificado-socorrista.pdf","gam":"certificado-gam.pdf"}[row["curso_codigo"]]
         payload={**payload,"attachments":[{"id":0,"filename":filename}]}
         boundary="hp_"+secrets.token_hex(16)
         headers["Content-Type"]="multipart/form-data; boundary="+boundary
@@ -57,7 +57,7 @@ def deliver(repo,row,embed,publisher=publish):
         return row,"Entrega anterior não confirmada. Solicite conferência ao RH; não será criada outra mensagem."
     # Check local configuration before claiming the record.
     if publisher is publish:
-        try:webhook_url({"aeromedico":"AEROMEDICO","socorrista":"SOCORRISTA"}[row["curso_codigo"]])
+        try:webhook_url({"aeromedico":"AEROMEDICO","socorrista":"SOCORRISTA","gam":"GAM"}[row["curso_codigo"]])
         except DeliveryError:return row,"Registro salvo. Configure o webhook do curso e tente publicar novamente."
     try:
         claimed=repo._request("rpc/hp_rh_curso_claim",payload={**args,"p_token":token})

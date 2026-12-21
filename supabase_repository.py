@@ -158,8 +158,8 @@ class SupabaseRepository:
 
     @staticmethod
     def _eq_text(value):
-        # Quote PostgREST filter values, including literal punctuation and quotes.
-        return 'eq."'+value.replace(chr(92),chr(92)*2).replace('"',chr(92)+'"')+'"'
+        # A top-level equality filter takes the literal value. _request URL-encodes it.
+        return "eq."+value
 
     def save_emitted_document(self,record):
         self._document_type(record["tipo_documento"])

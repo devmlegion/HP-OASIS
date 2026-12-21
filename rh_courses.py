@@ -12,7 +12,7 @@ from specialty_fonts import course_fonts
 from training_documents import render_certificate
 
 TZ=ZoneInfo("America/Sao_Paulo")
-COURSES={"aeromedico":("Formação de Aeromédico","AEROMEDICO"),"socorrista":("Formação de Socorrista","SOCORRISTA")}
+COURSES={"aeromedico":("Formação de Aeromédico","AEROMEDICO"),"socorrista":("Formação de Socorrista","SOCORRISTA"),"gam":("Formação no GAM","GAM")}
 SELECT="id,funcionario_discord_id,funcionario_nome,funcionario_id_cidade,funcionario_cargo,curso_codigo,pretendido_em,agendado_em,proposto_em,situacao,instrutor_discord_id,instrutor_nome,observacao,finalizado_em,certificado_emitido_em,certificado_fonte,discord_mensagem_id,discord_publicado_em,discord_envio_token,discord_entrega_incerta,discord_canal_separado,discord_certificado_mensagem_id,discord_certificado_publicado_em,discord_certificado_envio_token,discord_certificado_entrega_incerta,registrado_em,atualizado_em"
 STATES={"pendente":"Pendente","agendado":"Agendado","reagendamento":"Reagendamento proposto","aprovado":"Aprovado","reprovado":"Reprovado","recusado":"Recusado","cancelado":"Cancelado"}
 PAGE=20
@@ -74,7 +74,7 @@ def public_course(row,current=None,actor=None,instructor=False,can_instruct=True
 
 
 def document_key(code):
-    return {"aeromedico":"trainingAero","socorrista":"trainingSoc"}[code]
+    return {"aeromedico":"trainingAero","socorrista":"trainingSoc","gam":"trainingGam"}[code]
 
 def certificate_values(row, font):
     return {"nome":row["funcionario_nome"],"id":row["funcionario_id_cidade"],
@@ -209,7 +209,7 @@ def notify(repo,row,actor,certificate=False):
             def certificate_publisher(snapshot):
                 try:pdf=render_certificate(document_key(snapshot["curso_codigo"]),certificate_values(snapshot,snapshot["certificado_fonte"]),actor)
                 except Exception:raise DeliveryError("Não foi possível preparar o certificado.") from None
-                title="Certificado de "+("Aeromédico" if snapshot["curso_codigo"]=="aeromedico" else "Socorrista")
+                title="Certificado de "+{"aeromedico":"Aeromédico","socorrista":"Socorrista","gam":"GAM"}[snapshot["curso_codigo"]]
                 details={"patient":snapshot["funcionario_nome"],"patient_id":snapshot["funcionario_id_cidade"],"doctor":snapshot["instrutor_nome"]}
                 content=message_content(title,details,datetime.now(TZ),True)
                 filename="certificado-"+snapshot["curso_codigo"]+".pdf"
@@ -320,7 +320,7 @@ def courses_action(payload,actor,repo=None,current=None):
         return {"ok":True,"row":public_course(row,current),"message":message}
     courses=repo._request("rh_cursos",{"ativo":"eq.true","select":"codigo,nome,documento_codigo","order":"nome.asc"})
     if not isinstance(courses,list):raise RepositoryError("Não foi possível consultar os cursos.")
-    # Only the two approved courses may leave this interface.
+    # Only the approved and active courses may leave this interface.
     available=[{"codigo":r["codigo"],"nome":COURSES[r["codigo"]][0]} for r in courses if r.get("codigo") in COURSES]
     if action=="course_list":
         offset=payload.get("offset",0)

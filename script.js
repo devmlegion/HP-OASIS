@@ -40,7 +40,8 @@ const data = [
 ];
 
 const hpCourses = typeof HP_COURSES === "undefined" ? [] : HP_COURSES;
-if (hpCourses.length) data.push({category:"Formação e Certificação",icon:"graduationCap",access:"APENAS INSTRUTORES",courses:hpCourses,items:[]});
+const hpCourseDirection=typeof HP_RH_DIRECTION!=="undefined"?HP_RH_DIRECTION:typeof HP_SIGNATURE_ROLES!=="undefined"&&HP_SIGNATURE_ROLES.some(r=>["director","directress"].includes(r));
+if (hpCourses.length||hpCourseDirection) data.push({category:"Formação e Certificação",icon:"graduationCap",access:hpCourses.length?"APENAS INSTRUTORES":"DIREÇÃO",courses:hpCourses,items:[]});
 data.push({category:"Recursos Humanos",icon:"users",rh:true,items:[]});
 const hpFinancialAccess = typeof HP_ACCESS_LEVEL !== "undefined" && ["admin","pharmacy"].includes(HP_ACCESS_LEVEL);
 const hpDirectionAccess = hpFinancialAccess && HP_ACCESS_LEVEL==="admin" && typeof HP_SIGNATURE_ROLES!=="undefined" && HP_SIGNATURE_ROLES.some(r=>["director","directress"].includes(r));
@@ -96,6 +97,7 @@ let selectedCategoryIndex = 0;
 let selectedSpecialtyIndex = null;
 let rhPermissionsRequest=null;
 let hpCourseNotices=null, hpNoticeVersion=0, hpNoticeApplied=0;
+let hpAdmissionPending=0,hpAdmissionApplied=0;
 let hpNoticeWatermark=null, hpNoticeToastTimer=null, hpPendingToast=null;
 const hpNoticeWatermarkIds=new Set();
 const HP_NOTICE_TITLES={
@@ -116,8 +118,9 @@ const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({
 
 // Notification badges are separate from category rendering and financial orders.
 function rhNoticeCount(kind){
-  if(!hpCourseNotices)return 0;
-  return kind==="student"?hpCourseNotices.aluno:kind==="staff"?hpCourseNotices.instrutor+hpCourseNotices.direcao:hpCourseNotices.total;
+  if(kind==="admission")return hpAdmissionPending;
+  if(!hpCourseNotices)return kind==="total"?hpAdmissionPending:0;
+  return kind==="student"?hpCourseNotices.aluno:kind==="staff"?hpCourseNotices.instrutor+hpCourseNotices.direcao:hpCourseNotices.aluno+hpAdmissionPending;
 }
 function rhNoticeBadge(kind){
   const count=rhNoticeCount(kind);
@@ -129,6 +132,10 @@ function rhUpdateNoticeBadges(){
     el.hidden=!count;el.textContent=count>99?"99+":count||"";
     el.setAttribute("aria-label",count+" notificações");
   });
+}
+function rhApplyAdmissionCount(value,version){
+  if(version<hpAdmissionApplied||!Number.isSafeInteger(value)||value<0)return;
+  hpAdmissionApplied=version;hpAdmissionPending=value;rhUpdateNoticeBadges();
 }
 function rhShowNoticeToast(){
   if(document.hidden||!hpPendingToast||!hpCourseNotices?.total)return;
@@ -230,6 +237,7 @@ function categoryIcon(type) {
     baby: '<path d="M9 5a3 3 0 0 1 6 0M7 9a5 5 0 0 0-2 4v2a7 7 0 0 0 14 0v-2a5 5 0 0 0-2-4M9 14h.01M15 14h.01M10 18c1.2 1 2.8 1 4 0M7 9l-2-2M17 9l2-2"/>',
     graduationCap: '<path d="M2 10l10-5 10 5-10 5-10-5z"/><path d="M6 12v5c3.5 3 8.5 3 12 0v-5M22 10v7"/>',
     helicopter: '<path d="M4 4h16M12 4v5M8 9h6a6 6 0 0 1 6 6H9a5 5 0 0 1-5-5v-1h4ZM4 10 1 8v5l5 1M14 9v6M8 15l-1 4m9-4 1 4M5 19h14"/>',
+    motorcycle: '<circle cx="5" cy="18" r="4"/><circle cx="19" cy="18" r="4"/><path d="M5 18l5-8h4l5 8M8 10H4l4 5h8l-3-8h4l-1-4h-3"/>' ,
     ambulance: '<path d="M2 5h13v12H2zM15 9h4l3 4v4h-7M6 8v6M3 11h6M16 10v3h5"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
     idCard: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="10" r="2"/><path d="M4.5 16a3.5 3.5 0 0 1 7 0M14 9h5M14 13h5M14 16h3"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/>',
@@ -248,8 +256,8 @@ function renderSidebar() {
       data-category-index="${index}" aria-current="${index === selectedCategoryIndex ? "page" : "false"}">
       <span class="category-nav-icon">${categoryIcon(category.icon)}</span>
       <span class="category-nav-copy"><span class="category-nav-name">${escapeHTML(category.category)}</span>
-      <span class="category-nav-meta">${category.administration ? "Preços e repasses" : category.rh ? "Serviços funcionais" : category.courses ? `Apenas instrutores · ${category.courses.length} ${category.courses.length === 1 ? "curso" : "cursos"}` : `${category.access ? `${escapeHTML(category.access)} · ` : ""}${count} itens`}</span></span>
-      ${category.rh?rhNoticeBadge("total"):""}<span class="category-nav-arrow" aria-hidden="true">›</span>
+      <span class="category-nav-meta">${category.administration ? "Preços e repasses" : category.rh ? "Serviços funcionais" : category.courses ? (category.courses.length?`Apenas instrutores · ${category.courses.length} ${category.courses.length === 1 ? "curso" : "cursos"}`:"Direção · Solicitações") : `${category.access ? `${escapeHTML(category.access)} · ` : ""}${count} itens`}</span></span>
+      ${category.rh?rhNoticeBadge("total"):category.courses?rhNoticeBadge("staff"):""}<span class="category-nav-arrow" aria-hidden="true">›</span>
     </button>`;
   }).join("");
 }
@@ -287,7 +295,8 @@ function renderWorkspace() {
     return;
   }
   if (category.courses) {
-    categoryWorkspace.innerHTML = `<div class="workspace-heading"><div><h1>${categoryIcon(category.icon)}${escapeHTML(category.category)}</h1><small class="category-access">APENAS INSTRUTORES</small></div><span class="workspace-count">${category.courses.length} curso(s)</span></div><div class="specialty-grid">${category.courses.map(trainingCourseCard).join("")}</div>`;
+    categoryWorkspace.innerHTML = `<div class="workspace-heading"><div><h1>${categoryIcon(category.icon)}${escapeHTML(category.category)}</h1><small class="category-access">${escapeHTML(category.access)}</small></div>${category.courses.length?`<span class="workspace-count">${category.courses.length} curso(s)</span>`:""}</div><div class="specialty-grid">${category.courses.map(trainingCourseCard).join("")}${rhInstructorCard()}</div>`;
+    rhLoadPermissions();
     return;
   }
 
@@ -353,7 +362,7 @@ function renderMobileCatalog() {
     }else if (category.rh) {
       itemsHTML=rhHomeCards();
     } else if (category.courses) {
-      itemsHTML=category.courses.map(trainingCourseCard).join("");
+      itemsHTML=category.courses.map(trainingCourseCard).join("")+rhInstructorCard();
     } else if (category.groups) {
       itemsHTML = category.groups.map(group => `
         <div class="specialty-group">
@@ -370,7 +379,7 @@ function renderMobileCatalog() {
       <section class="category">
         <h2 class="category-toggle" data-mobile-category-index="${index}" aria-expanded="false" role="button" tabindex="0">
           <span class="category-heading-name">${categoryIcon(category.icon)}<span class="category-heading-text">${escapeHTML(category.category)}${category.access ? `<small class="category-access">${escapeHTML(category.access)}</small>` : ""}</span></span>
-          <span class="category-count">${category.rh?rhNoticeBadge("total"):""}${category.rh||category.administration ? "" : category.courses ? category.courses.length+" curso(s)" : itemCount+" itens"}</span>
+          <span class="category-count">${category.rh?rhNoticeBadge("total"):category.courses?rhNoticeBadge("staff"):""}${category.rh||category.administration ? "" : category.courses ? (category.courses.length?category.courses.length+" curso(s)":"") : itemCount+" itens"}</span>
         </h2>
         <div class="category-items">${itemsHTML}</div>
       </section>`;
@@ -431,6 +440,11 @@ function updateSummaryTotals() {
   document.getElementById("summaryTotal").textContent = money(finalTotal);
 }
 
+
+// Signature labels are presentation-only; keep the original font identifiers.
+function signatureDisplayName(font) {
+  return font === "WindSong" || font === "WindSong-Regular" ? "Dr. Daniel Black" : font;
+}
 
 /* HP_ADMIN_BEGIN */
 const patientOverlay = document.getElementById("patientOverlay");
@@ -538,7 +552,7 @@ function patientFieldMarkup([label, name, type = "text", optionsOrLimit, setting
   const id = `patient-${name}`;
   const required = settings.required === false || type === "textarea" ? "" : "required";
   const val = settings.value || "";
-  if (type === "select") return `<div class="patient-field"><label for="${id}">${label}</label><select id="${id}" name="${name}" ${required}><option value="">Selecione</option>${optionsOrLimit.map(option => `<option value="${escapeHTML(option)}">${escapeHTML(option)}</option>`).join("")}</select></div>`;
+  if (type === "select") return `<div class="patient-field"><label for="${id}">${label}</label><select id="${id}" name="${name}" ${required}><option value="">Selecione</option>${optionsOrLimit.map(option => `<option value="${escapeHTML(option)}">${escapeHTML(name === "medico_fonte" ? signatureDisplayName(option) : option)}</option>`).join("")}</select></div>`;
   if (type === "textarea") return `<div class="patient-field patient-field-wide" style="grid-column:1/-1"><label for="${id}">${label} (máximo ${optionsOrLimit} caracteres)</label><textarea id="${id}" name="${name}" maxlength="${optionsOrLimit}" rows="3" style="width:100%;min-height:78px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);padding:9px 11px;font:inherit;font-size:13px"></textarea></div>`;
   return `<div class="patient-field"><label for="${id}">${label}</label><input id="${id}" name="${name}" type="${type}" ${type === "number" ? 'min="0" max="120"' : ""} ${settings.readonly ? "readonly" : ""} ${val ? `value="${escapeHTML(val)}"` : ""} ${required}></div>`;
 }
@@ -959,7 +973,7 @@ catalog.addEventListener("click", event => {
       const section = mobileHeading.closest(".category");
       section.classList.toggle("open");
       mobileHeading.setAttribute("aria-expanded", section.classList.contains("open"));
-      if(section.classList.contains("open")&&data[Number(mobileHeading.dataset.mobileCategoryIndex)]?.rh)rhLoadPermissions();
+      if(section.classList.contains("open")&&(data[Number(mobileHeading.dataset.mobileCategoryIndex)]?.rh||data[Number(mobileHeading.dataset.mobileCategoryIndex)]?.courses))rhLoadPermissions();
       return;
     }
   }
@@ -1012,7 +1026,7 @@ patientOverlay.addEventListener("click", event => { if (event.target === patient
 /* HP_ADMIN_END */
 
 function trainingCourseCard(course){
-  return `<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}"><span class="specialty-card-icon">${categoryIcon(course.key === "trainingAero" ? "helicopter" : "ambulance")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Certificado ou parecer</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
+  return `<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}"><span class="specialty-card-icon">${categoryIcon(course.key === "trainingAero" ? "helicopter" : course.key === "trainingGam" ? "motorcycle" : "ambulance")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Certificado ou parecer</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
 }
 let trainingOverlay=null,trainingBusy=false,trainingFile=null,trainingRevision=0;
 function clearTrainingFile(){
@@ -1035,7 +1049,7 @@ function openTrainingForm(key){
   <div class="patient-field"><label for="training-student">Nome do aluno</label><input id="training-student" name="nome" required maxlength="110"></div>
   <div class="patient-field"><label for="training-id">ID do aluno</label><input id="training-id" name="id" required maxlength="40"></div>
   <div class="patient-field"><label for="training-instructor">Nome do instrutor</label><input id="training-instructor" name="medico_nome" required maxlength="100"></div>
-  <div class="patient-field"><label for="training-font">Fonte da assinatura</label><select id="training-font" name="medico_fonte" required><option value="">Selecione</option>${course.fonts.map(f=>`<option value="${escapeHTML(f)}">${escapeHTML(f)}</option>`).join("")}</select></div>
+  <div class="patient-field"><label for="training-font">Fonte da assinatura</label><select id="training-font" name="medico_fonte" required><option value="">Selecione</option>${course.fonts.map(f=>`<option value="${escapeHTML(f)}">${escapeHTML(signatureDisplayName(f))}</option>`).join("")}</select></div>
   <div class="patient-field"><label for="training-result">Resultado</label><select id="training-result" name="resultado" required><option value="">Selecione</option><option>APROVADO</option><option>REPROVADO</option></select></div>
   <div class="patient-field patient-field-wide training-reason" style="grid-column:1/-1;display:none"><label for="training-reason">Parecer (máximo 500 caracteres)</label><textarea id="training-reason" name="parecer" maxlength="500" rows="3" disabled></textarea></div></div>
   <div class="training-status" role="status"></div><div class="patient-form-actions"><button type="button" data-training-close class="patient-cancel-btn">Cancelar</button><button type="submit" class="patient-submit-btn">Gerar certificado</button></div><div class="patient-form-actions training-actions"></div></form></section>`;
@@ -1061,7 +1075,7 @@ function openTrainingForm(key){
       const blob=await response.blob();if(blob.type!=="application/pdf")throw new Error("Certificado inválido.");
       const ticket=response.headers.get("X-HP-PDF-Ticket");if(!ticket)throw new Error("Certificado não autorizado.");
       trainingFile={blob,ticket,url:URL.createObjectURL(blob)};
-      const link=document.createElement("a");link.className="patient-cancel-btn";link.href=trainingFile.url;link.download=key==="trainingAero"?"certificado-aeromedico.pdf":"certificado-socorrista.pdf";link.textContent="Baixar PDF";
+      const link=document.createElement("a");link.className="patient-cancel-btn";link.href=trainingFile.url;link.download=key==="trainingAero"?"certificado-aeromedico.pdf":key==="trainingGam"?"certificado-gam.pdf":"certificado-socorrista.pdf";link.textContent="Baixar PDF";
       const send=document.createElement("button");send.type="button";send.className="patient-submit-btn";send.textContent="Enviar ao Discord";
       send.addEventListener("click",async()=>{
         if(trainingBusy||!trainingFile)return;trainingBusy=true;submit.disabled=true;send.disabled=true;fields.forEach(f=>f.disabled=true);status.textContent="Enviando certificado…";
@@ -1136,8 +1150,8 @@ async function hpPresenceHeartbeat(){
     if(hpCheckingSession){hpPresenceNext=Date.now()+10000;return;}
     if(!document.hidden)await checkHpSession();
     const version=++hpNoticeVersion;
-    const response=await fetch("/api/rh/presence",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"heartbeat",notifications:true})});
-    if(response.ok){const d=await response.json();if(d.notifications)rhApplyNoticeSummary(d.notifications,version);}
+    const response=await fetch("/api/rh/presence",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"heartbeat",notifications:true,admissions:true})});
+    if(response.ok){const d=await response.json();if(d.notifications)rhApplyNoticeSummary(d.notifications,version);if(d.admissions_pending!==undefined)rhApplyAdmissionCount(d.admissions_pending,version);}
     if(response.status===429||response.status===503){
       const seconds=Number(response.headers.get("Retry-After"));
       if(Number.isFinite(seconds)&&seconds>0)hpPresenceNext=Math.max(hpPresenceNext,Date.now()+seconds*1000);
@@ -1164,8 +1178,9 @@ if (location.pathname === "/painel") {
 function rhAbsenceCard(){
   return `<button type="button" class="specialty-card rh-service-card" data-rh-open="absence"><span class="specialty-card-icon">${categoryIcon("calendar")}</span><span class="specialty-card-copy"><strong>Informar ausência</strong><small>Registrar ou consultar ausências</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
 }
+function rhInstructorCard(){return `<button type="button" class="specialty-card rh-service-card" data-rh-open="instructor" data-rh-instructor-entry hidden><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>Solicitações de cursos</strong><small data-rh-instructor-label>Instrutores</small></span>${rhNoticeBadge("staff")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`; }
 function rhHomeCards(){
-  return rhAbsenceCard()+`<button type="button" class="specialty-card rh-service-card" data-rh-open="courses" data-rh-course-entry hidden><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>Solicitar cursos</strong><small>Aeromédico ou Socorrista</small></span>${rhNoticeBadge("student")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="instructor" data-rh-instructor-entry hidden><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>Solicitações de cursos</strong><small data-rh-instructor-label>Instrutores</small></span>${rhNoticeBadge("staff")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="record"><span class="specialty-card-icon">${categoryIcon("idCard")}</span><span class="specialty-card-copy"><strong>Minha ficha funcional</strong><small>Cadastro e histórico profissional</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="management" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("users")}</span><span class="specialty-card-copy"><strong>Gestão de RH</strong><small>Quadro de funcionários</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><p class="finance-muted" data-rh-access-status role="status"></p>`;
+  return rhAbsenceCard()+`<button type="button" class="specialty-card rh-service-card" data-rh-open="courses" data-rh-course-entry hidden><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>Solicitar cursos</strong><small>Aeromédico, Socorrista ou GAM</small></span>${rhNoticeBadge("student")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="record"><span class="specialty-card-icon">${categoryIcon("idCard")}</span><span class="specialty-card-copy"><strong>Minha ficha funcional</strong><small>Cadastro e histórico profissional</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="management" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("users")}</span><span class="specialty-card-copy"><strong>Gestão de RH</strong><small>Quadro de funcionários</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="admissions" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("calendar")}</span><span class="specialty-card-copy"><strong>Avaliação de funcionários</strong><small>Admissões com sete dias ou mais</small></span>${rhNoticeBadge("admission")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><p class="finance-muted" data-rh-access-status role="status"></p>`;
 }
 async function rhLoadPermissions(){
   if(rhPermissionsRequest)return rhPermissionsRequest;
@@ -1311,7 +1326,7 @@ async function rhLoadPermissions(){
       ${r.pode_reagendar?`<details class="rh-course-decision"><summary>Propor novo horário</summary><form data-rhc-decision="reagendar" data-id="${esc(r.id)}"><div class="rh-date-grid"><label>Data<input type="date" name="data" min="${esc(today)}" required></label><label>Horário<input type="time" name="hora" required></label></div><label>Observação<textarea name="observacao" maxlength="500" rows="2"></textarea></label><button class="finance-button primary" type="submit">Enviar proposta</button></form></details>`:""}
       ${r.pode_recusar?`<details class="rh-course-decision"><summary>Recusar solicitação</summary><form data-rhc-decision="recusar" data-id="${esc(r.id)}"><label>Motivo<textarea name="observacao" maxlength="500" required rows="2"></textarea></label><button class="finance-button" type="submit">Confirmar recusa</button></form></details>`:""}
       ${r.pode_concluir?`<details class="rh-course-decision"><summary>Reprovar aluno</summary><form data-rhc-decision="reprovado" data-id="${esc(r.id)}"><label>Parecer<textarea name="observacao" maxlength="500" required rows="3"></textarea></label><button class="finance-button" type="submit">Confirmar reprovação</button></form></details>`:""}
-      ${r.pode_emitir?`<details class="rh-course-decision"><summary>${r.certificado_emitido_em?"Baixar certificado":"Emitir certificado"}</summary><form data-rhc-certificate data-id="${esc(r.id)}" data-course="${esc(r.curso_codigo)}"><label>Fonte da assinatura<select name="fonte" required>${(r.certificado_fonte?[r.certificado_fonte]:r.fontes).map(f=>`<option value="${esc(f)}">${esc(f)}</option>`).join("")}</select></label><button type="submit" class="finance-button primary">Gerar e baixar PDF</button></form></details>`:""}`;
+      ${r.pode_emitir?`<details class="rh-course-decision"><summary>${r.certificado_emitido_em?"Baixar certificado":"Emitir certificado"}</summary><form data-rhc-certificate data-id="${esc(r.id)}" data-course="${esc(r.curso_codigo)}"><label>Fonte da assinatura<select name="fonte" required>${(r.certificado_fonte?[r.certificado_fonte]:r.fontes).map(f=>`<option value="${esc(f)}">${esc(signatureDisplayName(f))}</option>`).join("")}</select></label><button type="submit" class="finance-button primary">Gerar e baixar PDF</button></form></details>`:""}`;
   }
   function rowsMarkup(rows){
     return rows.length?rows.map(r=>`<article class="finance-card rh-course-row"><div class="finance-row"><b>${esc(r.curso)}</b><span class="${["recusado","reprovado","cancelado"].includes(r.situacao)?"finance-red":["agendado","aprovado"].includes(r.situacao)?"finance-green":"finance-gold"}">${esc(r.situacao_texto)}</span></div>${mode==="instructor"?`<p><b>${esc(r.funcionario_nome)} | ${esc(r.funcionario_id_cidade)}</b> · ${esc(r.funcionario_cargo)}</p>`:""}<p>Data pretendida: ${esc(fmt(r.pretendido_em))}</p>${r.agendado_em?`<p>Agendado: ${esc(fmt(r.agendado_em))}</p>`:""}${r.proposto_em?`<p>Horário proposto: ${esc(fmt(r.proposto_em))}</p>`:""}${r.instrutor_nome?`<p>Instrutor: ${esc(r.instrutor_nome)}</p>`:""}${r.observacao?`<p>${esc(r.observacao)}</p>`:""}<small class="finance-muted">${r.discord_publicado?"Comunicado publicado no Discord":r.discord_entrega_incerta?"Entrega não confirmada · consulte o RH":"Publicação no Discord pendente"}</small>${r.discord_canal_separado&&r.certificado_emitido_em?'<p class="finance-muted">'+(r.discord_certificado_publicado?"Certificado publicado no Discord":r.discord_certificado_entrega_incerta?"Entrega do certificado não confirmada · consulte o RH":"Publicação do certificado pendente")+'</p>':""}${rowActions(r)}</article>`).join(""):'<p class="finance-muted">Nenhuma solicitação encontrada.</p>';
@@ -1330,7 +1345,7 @@ async function rhLoadPermissions(){
     const coursesMarkup=d.cursos.map(c=>{
       const done=c.situacao==="concluido",ongoing=c.situacao==="em_andamento";
       const label=done?"Curso concluído":ongoing?"Solicitação em andamento":"Disponível";
-      return `<article class="finance-card rh-course-row"><div class="finance-row"><div style="display:flex;align-items:center;gap:10px"><span class="specialty-card-icon">${categoryIcon(c.codigo==="aeromedico"?"helicopter":c.codigo==="socorrista"?"ambulance":"graduationCap")}</span><b>${esc(c.nome)}</b></div><span class="${done?"finance-green":ongoing?"finance-gold":"finance-muted"}">${done?"✓ ":""}${esc(label)}</span></div>${done?`<small class="finance-muted">${c.certificado_emitido?"Certificado emitido":"Certificado pendente de emissão"}</small>`: ""}</article>`;
+      return `<article class="finance-card rh-course-row"><div class="finance-row"><div style="display:flex;align-items:center;gap:10px"><span class="specialty-card-icon">${categoryIcon(c.codigo==="aeromedico"?"helicopter":c.codigo==="socorrista"?"ambulance":c.codigo==="gam"?"motorcycle":"graduationCap")}</span><b>${esc(c.nome)}</b></div><span class="${done?"finance-green":ongoing?"finance-gold":"finance-muted"}">${done?"✓ ":""}${esc(label)}</span></div>${done?`<small class="finance-muted">${c.certificado_emitido?"Certificado emitido":"Certificado pendente de emissão"}</small>`: ""}</article>`;
     }).join("");
     body.innerHTML=`<h3 class="rh-section-title">Formações</h3>${coursesMarkup}${available.length?`<form class="rh-course-form"><label>Curso<select name="curso" required><option value="">Selecione um curso</option>${available.map(c=>`<option value="${esc(c.codigo)}">${esc(c.nome)}</option>`).join("")}</select></label><div class="rh-date-grid"><label>Data desejada<input type="date" name="data" min="${esc(d.hoje)}" required></label><label>Horário desejado<input type="time" name="hora" required></label></div><p class="finance-muted">Horário de Brasília</p><button type="submit" class="finance-button primary">Solicitar curso</button></form>`:'<p class="finance-muted">Nenhum curso disponível para nova solicitação.</p>'}<h3 class="rh-section-title">Minhas solicitações</h3>${rowsMarkup(d.rows)}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhc-action="previous">Anterior</button>':""}${next!==null?'<button type="button" class="finance-button" data-rhc-action="next">Próxima</button>':""}</div>`;
   }
@@ -1397,7 +1412,7 @@ async function rhLoadPermissions(){
         if(!r.ok)throw new Error((await r.json().catch(()=>({}))).message||"Não foi possível emitir.");
         const pdf=await r.blob();if(pdf.type!=="application/pdf")throw new Error("Certificado não confirmado.");
         void rhRefreshNotices();
-        const url=URL.createObjectURL(pdf),link=document.createElement("a");link.href=url;link.download=form.dataset.course==="aeromedico"?"certificado-aeromedico.pdf":"certificado-socorrista.pdf";
+        const url=URL.createObjectURL(pdf),link=document.createElement("a");link.href=url;link.download=form.dataset.course==="aeromedico"?"certificado-aeromedico.pdf":form.dataset.course==="gam"?"certificado-gam.pdf":"certificado-socorrista.pdf";
         document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
         try{await load(offset);}catch(_){return "Certificado gerado. Atualize a lista para enviar ao Discord.";}
         return "Certificado gerado. Utilize Enviar certificado ao Discord para publicar.";
@@ -1422,6 +1437,38 @@ async function rhLoadPermissions(){
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!overlay.hidden)close();});
 })();
 
+// Admission evaluations: persistent per-manager notices; no popup/toast.
+(() => {
+  const overlay=document.createElement("div");overlay.className="finance-overlay rh-admission-overlay";overlay.hidden=true;
+  overlay.innerHTML='<section class="finance-modal rh-modal" role="dialog" aria-modal="true" aria-labelledby="rh-admission-title"><header class="finance-header"><div><h2 id="rh-admission-title">📅 Avaliação de funcionários</h2></div><button type="button" class="summary-close" data-rha-action="close" aria-label="Fechar">×</button></header><div class="finance-body rh-admission-body"></div><div class="finance-status rh-admission-status" role="status"></div></section>';
+  document.body.append(overlay);
+  const body=overlay.querySelector(".rh-admission-body"),status=overlay.querySelector(".rh-admission-status"),esc=escapeHTML;
+  let busy=false,opener=null,offset=0;
+  async function request(data){
+    const version=++hpNoticeVersion;
+    const response=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+    const d=await response.json().catch(()=>({}));if(!response.ok)throw new Error(d.message||"Não foi possível consultar as avaliações.");
+    rhApplyAdmissionCount(d.pendentes,version);return d;
+  }
+  async function load(page=0){
+    const d=await request({action:"admissions_list",offset:page});offset=page;
+    body.innerHTML=`<div class="finance-card"><span class="finance-muted">Avaliações pendentes</span><strong class="finance-gold"> ${esc(d.pendentes)}</strong></div>${d.funcionarios.length?d.funcionarios.map(f=>`<article class="finance-card"><div class="finance-row"><b>${esc(f.nome)} | ${esc(f.id_cidade)}</b><span class="finance-gold">${esc(f.dias_servico)} dias</span></div><p>${esc(f.cargo)}</p><small class="finance-muted">Admissão: ${esc(f.data_admissao.split("-").reverse().join("/"))}</small><div class="finance-actions"><button type="button" class="finance-button primary" data-rha-action="ack" data-employee="${esc(f.funcionario_discord_id)}" data-admitted="${esc(f.data_admissao)}">Ciente</button></div></article>`).join(""):'<p class="finance-muted">Nenhuma avaliação pendente.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rha-action="previous">Anterior</button>':""}${d.mais?'<button type="button" class="finance-button" data-rha-action="next">Próxima</button>':""}</div>`;
+  }
+  async function run(task){
+    if(busy)return;busy=true;status.textContent="Aguarde…";overlay.querySelectorAll("button").forEach(b=>b.disabled=true);
+    try{await task();status.textContent="";}catch(e){status.textContent=e.message;}finally{busy=false;overlay.querySelectorAll("button").forEach(b=>b.disabled=false);}
+  }
+  function close(){if(busy)return;overlay.hidden=true;body.replaceChildren();status.textContent="";document.body.classList.remove("modal-open");opener?.focus();}
+  document.addEventListener("click",e=>{const b=e.target.closest("[data-rh-open='admissions']");if(!b||!overlay.hidden)return;opener=b;overlay.hidden=false;document.body.classList.add("modal-open");overlay.querySelector("[data-rha-action='close']").focus();run(()=>load());});
+  overlay.addEventListener("click",e=>{
+    if(e.target===overlay){close();return;}const b=e.target.closest("[data-rha-action]");if(!b)return;
+    const a=b.dataset.rhaAction;if(a==="close")close();
+    else if(a==="next"||a==="previous")run(()=>load(Math.max(0,offset+(a==="next"?20:-20))));
+    else if(a==="ack")run(async()=>{await request({action:"admissions_ack",employee:b.dataset.employee,admitted:b.dataset.admitted});await load(0);});
+  });
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!overlay.hidden){e.preventDefault();close();}});
+})();
+
 // Ficha funcional própria; read-only and paginated.
 (() => {
   const overlay=document.createElement("div");overlay.className="finance-overlay rh-record-overlay";overlay.hidden=true;
@@ -1432,15 +1479,32 @@ async function rhLoadPermissions(){
   const esc=escapeHTML;
   const fmt=(v,dateOnly=false)=>{if(!v)return "—";if(/^\d{4}-\d{2}-\d{2}$/.test(v))return v.split("-").reverse().join("/");const d=new Date(v);return Number.isNaN(d.getTime())?"—":d.toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",dateStyle:"short",...(dateOnly?{}:{timeStyle:"short"})});};
   const labels={ativo:"Ativo",ausente:"Ausente",suspenso:"Suspenso",exonerado:"Exonerado"};
-  const movements={admissao:"Admissão",promocao:"Promoção",rebaixamento:"Rebaixamento",advertencia:"Advertência",exoneracao:"Exoneração",suspensao:"Suspensão",reativacao:"Reativação",curso_aprovado:"Curso aprovado",curso_reprovado:"Curso reprovado",curso:"Curso",alteracao_id:"Atualização de ID",alteracao_cargo:"Atualização de cargo"};
-  const color={admissao:"finance-green",promocao:"finance-green",curso_aprovado:"finance-green",rebaixamento:"rh-orange",advertencia:"finance-gold",exoneracao:"finance-red",curso_reprovado:"finance-red",suspensao:"finance-red"};
-  const icons={admissao:"👤",promocao:"⬆️",rebaixamento:"⬇️",advertencia:"⚠️",exoneracao:"❌",suspensao:"⛔",curso:"🎓",curso_aprovado:"🎓",curso_reprovado:"🎓"};
+  const movements={admissao:"Admissão",promocao:"Promoção",alteracao_funcao:"Alteração de função",rebaixamento:"Rebaixamento",advertencia:"Advertência",exoneracao:"Exoneração",suspensao:"Suspensão",reativacao:"Reativação",curso_aprovado:"Curso aprovado",curso_reprovado:"Curso reprovado",curso:"Curso",alteracao_id:"Atualização de ID",alteracao_cargo:"Atualização de cargo",identificacao_inicial:"Identificação inicial",sincronizacao_discord:"Sincronização com o Discord",alteracao_discord_conferida:"Alteração no Discord conferida",ausencia_registrada:"Ausência registrada"};
+  const color={admissao:"finance-green",promocao:"finance-green",alteracao_funcao:"rh-blue",curso_aprovado:"finance-green",rebaixamento:"rh-orange",advertencia:"finance-gold",exoneracao:"finance-red",curso_reprovado:"finance-red",suspensao:"finance-red"};
+  const icons={admissao:"👤",promocao:"⬆️",alteracao_funcao:"🔄",rebaixamento:"⬇️",advertencia:"⚠️",exoneracao:"❌",suspensao:"⛔",curso:"🎓",curso_aprovado:"🎓",curso_reprovado:"🎓",identificacao_inicial:"🪪",sincronizacao_discord:"🔄",alteracao_discord_conferida:"✅",ausencia_registrada:"📅"};
+  function historyNote(record){
+    // Localize only the known automatic notes; preserve employee/RH text verbatim.
+    const automatic={
+      identificacao_inicial:{"Identificacao automatica pelo Discord":"Identificação automática pelo Discord"},
+      sincronizacao_discord:{"Atualizacao automatica dos dados do Discord":"Atualização automática dos dados do Discord"},
+      alteracao_discord_conferida:{"Alteracao no Discord conferida manualmente pelo RH":"Alteração no Discord conferida manualmente pelo RH"}
+    };
+    return automatic[record.tipo_movimentacao]?.[record.observacao] || record.observacao;
+  }
   function metric(name,value){return `<div class="finance-card rh-record-metric"><span class="finance-muted">${name}</span><strong>${esc(value)}</strong></div>`;}
   function history(rows){
     if(!rows.length)return '<p class="finance-muted">Nenhum registro neste histórico.</p>';
     return rows.map(r=>{
       const code=r.tipo_movimentacao||"",name=movements[code]||String(code).replace(/_/g," ")||"Registro";
-      return `<article class="finance-card rh-record-event"><div class="finance-row"><b class="${color[code]||""}">${icons[code]||"📋"} ${esc(name)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${r.cargo_destino?`<p><b>Cargo:</b> ${esc(r.cargo_destino)}</p>`:""}${r.curso?`<p><b>Curso:</b> ${esc(r.curso)}</p>`:""}${r.responsavel_nome?`<p><b>Responsável:</b> ${esc(r.responsavel_nome)}${r.responsavel_cargo?" · "+esc(r.responsavel_cargo):""}</p>`:""}${r.observacao?`<p class="rh-record-note">${esc(r.observacao)}</p>`:""}</article>`;
+      const movement=["promocao","rebaixamento","exoneracao","alteracao_funcao"].includes(code);
+      const author=r.responsavel_nome?esc(r.responsavel_nome)+(r.responsavel_cargo?" · "+esc(r.responsavel_cargo):""):"";
+      const previous=movement&&r.cargo_anterior?`<p><b>Cargo anterior:</b> ${esc(r.cargo_anterior)}</p>`:"";
+      const destination=r.cargo_destino?`<p><b>${movement?"Novo cargo":"Cargo"}:</b> ${esc(r.cargo_destino)}</p>`:"";
+      const note=r.observacao?`<p class="rh-record-note">${esc(historyNote(r))}</p>`:"";
+      const attribution=author?`<p class="finance-muted rh-record-author">${movement?"":"<b>Responsável:</b> "}${author}</p>`:"";
+      const c=movement?r.conferencia:null;
+      const conference=c?`<div class="rh-record-conference"><b class="finance-green">✓ Confirmado no Discord</b><small class="finance-muted">${esc(fmt(c.registrado_em))}</small>${c.responsavel_nome?`<p class="finance-muted">Conferido por ${esc(c.responsavel_nome)}${c.responsavel_cargo?" · "+esc(c.responsavel_cargo):""}</p>`:""}${c.observacao&&c.observacao!=="Alteracao no Discord conferida manualmente pelo RH"&&c.observacao!=="Alteração no Discord conferida manualmente pelo RH"?`<p class="rh-record-note">${esc(c.observacao)}</p>`:""}</div>`:"";
+      return `<article class="finance-card rh-record-event"><div class="finance-row"><b class="${color[code]||""}">${icons[code]||"📋"} ${esc(name)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${previous}${destination}${r.curso?`<p><b>Curso:</b> ${esc(r.curso)}</p>`:""}${movement?note+attribution:attribution+note}${conference}${movement&&r.situacao_discord==="pendente"?'<small class="finance-gold">Aguardando conferência no Discord</small>':""}</article>`;
     }).join("");
   }
   async function load(page=0){
@@ -1451,7 +1515,7 @@ async function rhLoadPermissions(){
       const d=await response.json().catch(()=>({}));if(!response.ok)throw new Error(d.message||"Não foi possível consultar a ficha.");
       offset=page;next=d.proximo_offset;
       const f=d.funcionario,r=d.resumo;
-      body.innerHTML=`<div class="finance-card rh-record-profile"><div class="finance-row"><div class="rh-record-name"><strong>${esc(f.nome)} | ${esc(f.id_cidade)}</strong><b class="rh-record-role">${esc(f.cargo)}</b></div><span class="${f.situacao==="ativo"?"finance-green":f.situacao==="ausente"?"finance-gold":"finance-red"}">${esc(labels[f.situacao]||f.situacao)}</span></div><div class="rh-record-dates"><div><span class="finance-muted">Admissão</span><b>${esc(fmt(f.data_admissao,true))}</b></div><div><span class="finance-muted">Última atualização</span><b>${esc(fmt(f.atualizado_em))}</b></div></div></div><div class="finance-grid rh-record-metrics">${metric("Cursos concluídos",r.cursos_concluidos)}${metric("Promoções",r.promocoes)}${metric("Advertências",r.advertencias)}${metric("Ausências",r.ausencias)}</div>${target?`<div class="finance-actions"><button type="button" class="finance-button primary" data-rh-movement="${esc(target)}">Movimentações funcionais</button></div>`:""}<details class="rh-record-history" ${historyOpen?"open":""}><summary><span>Histórico funcional <small class="finance-muted">(${esc(d.total_historico)})</small></span><span class="rh-history-toggle" aria-hidden="true"></span></summary><div class="rh-record-history-body">${history(d.historico)}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhf-action="previous">Anterior</button>':""}${d.mais?'<button type="button" class="finance-button" data-rhf-action="next">Próxima</button>':""}</div></div></details>`;
+      body.innerHTML=`<div class="finance-card rh-record-profile"><div class="finance-row"><div class="rh-record-name"><strong>${esc(f.nome)} | ${esc(f.id_cidade)}</strong><b class="rh-record-role">${esc(f.cargo)}</b></div><span class="${f.situacao==="ativo"?"finance-green":f.situacao==="ausente"?"finance-gold":"finance-red"}">${esc(labels[f.situacao]||f.situacao)}</span></div><div class="rh-record-dates"><div><span class="finance-muted">Admissão</span><b>${esc(fmt(f.data_admissao,true))}</b></div><div><span class="finance-muted">Tempo desde admissão</span><b>${Number.isSafeInteger(f.dias_admissao)?esc(f.dias_admissao)+(f.dias_admissao===1?" dia":" dias"):"—"}</b></div><div><span class="finance-muted">Última atualização</span><b>${esc(fmt(f.atualizado_em))}</b></div></div></div><div class="finance-grid rh-record-metrics">${metric("Cursos concluídos",r.cursos_concluidos)}${metric("Promoções",r.promocoes)}${metric("Advertências",r.advertencias)}${metric("Ausências",r.ausencias)}</div>${target?`<div class="finance-actions"><button type="button" class="finance-button primary" data-rh-movement="${esc(target)}">Movimentações funcionais</button></div>`:""}<details class="rh-record-history" ${historyOpen?"open":""}><summary><span>Histórico funcional <small class="finance-muted">(${esc(d.total_historico)})</small></span><span class="rh-history-toggle" aria-hidden="true"></span></summary><div class="rh-record-history-body">${history(d.historico)}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhf-action="previous">Anterior</button>':""}${d.mais?'<button type="button" class="finance-button" data-rhf-action="next">Próxima</button>':""}</div></div></details>`;
       status.textContent="";
     }catch(e){status.textContent=e.message;}
     finally{busy=false;overlay.querySelectorAll("button").forEach(b=>b.disabled=false);}
@@ -1539,21 +1603,30 @@ async function rhLoadPermissions(){
   overlay.innerHTML='<section class="finance-modal rh-modal" role="dialog" aria-modal="true" aria-labelledby="rh-mov-title"><header class="finance-header"><div><h2 id="rh-mov-title">📋 Movimentações funcionais</h2><p class="rh-mov-identity"></p></div><button type="button" class="summary-close" data-rhmove-action="close" aria-label="Fechar">×</button></header><div class="finance-body rh-mov-body"></div><div class="finance-status rh-mov-status" role="status"></div></section>';
   document.body.append(overlay);
   const body=overlay.querySelector(".rh-mov-body"),status=overlay.querySelector(".rh-mov-status"),identity=overlay.querySelector(".rh-mov-identity");
-  const esc=escapeHTML,labels={admissao:"👤 Admissão",promocao:"⬆️ Promoção",rebaixamento:"⬇️ Rebaixamento",advertencia:"⚠️ Advertência",exoneracao:"❌ Exoneração"},discordState={pendente:"Confirmação manual pendente",conferido:"Discord conferido",nao_aplicavel:"Sem alteração de cargos"};
-  let busy=false,opener=null,target=null,ticket=null,offset=0,next=null,changed=false,operation=null;
+  const esc=escapeHTML,labels={admissao:"👤 Admissão",promocao:"⬆️ Promoção",alteracao_funcao:"🔄 Alteração de função",rebaixamento:"⬇️ Rebaixamento",advertencia:"⚠️ Advertência",exoneracao:"❌ Exoneração"},discordState={pendente:"Confirmação manual pendente",conferido:"Discord conferido",nao_aplicavel:"Sem alteração de cargos"};
+  let busy=false,opener=null,target=null,ticket=null,offset=0,next=null,changed=false,operation=null,destinations={};
   async function request(data){const r=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||"Não foi possível concluir a movimentação.");return d;}
   function setBusy(v){busy=v;overlay.querySelectorAll("button,input,select,textarea").forEach(e=>e.disabled=v);}
   function syncForm(){
     const form=body.querySelector(".rh-mov-form");if(!form)return;
     const type=form.elements.tipo.value,dest=form.querySelector("[data-mov-dest]"),date=form.querySelector("[data-mov-date]");
-    dest.hidden=!["promocao","rebaixamento"].includes(type);date.hidden=type!=="admissao";
-    form.elements.cargo_destino.required=!dest.hidden;form.elements.data_admissao.required=!date.hidden;form.elements.observacao.required=type!=="admissao";
+    dest.hidden=!["promocao","rebaixamento","alteracao_funcao"].includes(type);date.hidden=type!=="admissao";
+    const main=form.querySelector("[data-mov-main]"),mainSelect=form.elements.cargo_principal;
+    main.hidden=type!=="promocao";
+    mainSelect.required=!main.hidden;
+    dest.querySelector("[data-mov-dest-label]").textContent=type==="promocao"?"Função de destino":"Cargo de destino";
+    const select=form.elements.cargo_destino,previous=select.value,options=destinations[type]||[];
+    const mains=[...new Map(options.filter(c=>c.principal_codigo).map(c=>[c.principal_codigo,c.principal_nome])).entries()];
+    mainSelect.replaceChildren(...mains.map(([codigo,nome])=>new Option(nome,codigo)));
+    select.replaceChildren(new Option("Selecione o cargo",""),...options.map(c=>new Option(c.nome,c.codigo)));
+    if(options.some(c=>c.codigo===previous))select.value=previous;
+    select.required=!dest.hidden;form.elements.data_admissao.required=!date.hidden;form.elements.observacao.required=type!=="admissao";
   }
   async function load(page=0){
-    const d=await request({action:"movement_context",id_cidade:target,offset:page});ticket=d.ticket;offset=page;next=d.next_offset;
+    const d=await request({action:"movement_context",id_cidade:target,offset:page});ticket=d.ticket;offset=page;next=d.next_offset;destinations=d.destinos||{};
     identity.textContent=d.funcionario.nome+" | "+d.funcionario.id_cidade+" · "+d.funcionario.cargo;
     const fmt=v=>v?new Date(v).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}):"—";
-    body.innerHTML=`${d.tipos.length?`<form class="rh-mov-form"><label>Procedimento<select name="tipo" required><option value="">Selecione a movimentação</option>${d.tipos.map(t=>`<option value="${t}">${esc(labels[t])}</option>`).join("")}</select></label><label data-mov-dest hidden>Cargo de destino<select name="cargo_destino"><option value="">Selecione o cargo</option>${d.destinos.map(c=>`<option value="${esc(c.codigo)}">${esc(c.nome)}</option>`).join("")}</select></label><label data-mov-date hidden>Data de admissão<input type="date" name="data_admissao" max="${esc(d.hoje)}" value="${esc(d.hoje)}"></label><label>Observação<textarea name="observacao" maxlength="500" rows="3"></textarea></label><button type="submit" class="finance-button primary">Registrar movimentação</button></form>`:""}<h3 class="rh-section-title">Movimentações registradas</h3>${d.rows.length?d.rows.map(r=>`<article class="finance-card"><div class="finance-row"><b>${esc(labels[r.tipo]||r.tipo)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${r.cargo_destino?`<p>${esc(r.cargo_anterior)} → ${esc(r.cargo_destino)}</p>`:""}${r.data_admissao?`<p>Admissão: ${esc(r.data_admissao.split("-").reverse().join("/"))}</p>`:""}${r.observacao?`<p class="rh-record-note">${esc(r.observacao)}</p>`:""}<p class="finance-muted">Responsável: ${esc(r.responsavel_nome)} · ${esc(r.responsavel_cargo)}</p><p class="${r.situacao_discord==="pendente"?"finance-gold":"finance-muted"}">${esc(discordState[r.situacao_discord])}</p>${r.discord_publicado?'<p class="finance-muted">Publicado no Discord</p>':r.discord_entrega_incerta?'<p class="finance-gold">Entrega incerta — consulte o RH.</p>':`<button type="button" class="finance-button" data-rhmove-action="publish" data-id="${esc(r.id)}">Publicar no Discord</button>`}${r.pode_conferir?`<button type="button" class="finance-button" data-rhmove-action="confirm" data-id="${esc(r.id)}">Confirmar alteração manual no Discord</button>`:""}</article>`).join(""):'<p class="finance-muted">Nenhuma movimentação registrada.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhmove-action="previous">Anterior</button>':""}${next!==null?'<button type="button" class="finance-button" data-rhmove-action="next">Próxima</button>':""}</div>`;
+    body.innerHTML=`${d.alteracao_pendente?'<p class="finance-gold">Existe uma alteração de cargo aguardando confirmação no Discord.</p>':""}${d.tipos.length?`<form class="rh-mov-form"><label>Procedimento<select name="tipo" required><option value="">Selecione a movimentação</option>${d.tipos.map(t=>`<option value="${t}">${esc(labels[t])}</option>`).join("")}</select></label><label data-mov-main hidden>Cargo principal de destino<select name="cargo_principal"></select></label><label data-mov-dest hidden><span data-mov-dest-label>Cargo de destino</span><select name="cargo_destino"><option value="">Selecione o cargo</option></select></label><label data-mov-date hidden>Data de admissão<input type="date" name="data_admissao" max="${esc(d.hoje)}" value="${esc(d.hoje)}"></label><label>Observação<textarea name="observacao" maxlength="500" rows="3"></textarea></label><button type="submit" class="finance-button primary">Registrar movimentação</button></form>`:""}<h3 class="rh-section-title">Movimentações registradas</h3>${d.rows.length?d.rows.map(r=>`<article class="finance-card"><div class="finance-row"><b>${esc(labels[r.tipo]||r.tipo)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${r.cargo_destino?`<p>${esc(r.cargo_anterior)} → ${esc(r.cargo_destino)}</p>`:""}${r.data_admissao?`<p>Admissão: ${esc(r.data_admissao.split("-").reverse().join("/"))}</p>`:""}${r.observacao?`<p class="rh-record-note">${esc(r.observacao)}</p>`:""}<p class="finance-muted">Responsável: ${esc(r.responsavel_nome)} · ${esc(r.responsavel_cargo)}</p><p class="${r.situacao_discord==="pendente"?"finance-gold":"finance-muted"}">${esc(discordState[r.situacao_discord])}</p>${r.retificada?'<p class="finance-muted">Registro retificado em auditoria · comunicado original preservado</p>':r.discord_publicado?'<p class="finance-muted">Publicado no Discord</p>':r.discord_entrega_incerta?'<p class="finance-gold">Entrega incerta — consulte o RH.</p>':`<button type="button" class="finance-button" data-rhmove-action="publish" data-id="${esc(r.id)}">Publicar no Discord</button>`}${r.pode_conferir?`<button type="button" class="finance-button" data-rhmove-action="confirm" data-id="${esc(r.id)}">Confirmar alteração manual no Discord</button>`:""}</article>`).join(""):'<p class="finance-muted">Nenhuma movimentação registrada.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhmove-action="previous">Anterior</button>':""}${next!==null?'<button type="button" class="finance-button" data-rhmove-action="next">Próxima</button>':""}</div>`;
     syncForm();
   }
   async function run(task){if(busy)return;setBusy(true);status.textContent="Aguarde…";try{status.textContent=await task()||"";}catch(e){status.textContent=e.message;}finally{setBusy(false);}}
@@ -1564,7 +1637,7 @@ async function rhLoadPermissions(){
     if(!e.target.matches(".rh-mov-form"))return;e.preventDefault();if(busy)return;
     const f=Object.fromEntries(new FormData(e.target)),kind=f.tipo;
     if(!confirm("Confirma o registro de "+labels[kind]+" na ficha deste funcionário?"))return;
-    const data={tipo:kind,cargo_destino:["promocao","rebaixamento"].includes(kind)?f.cargo_destino:null,data_admissao:kind==="admissao"?f.data_admissao:null,observacao:f.observacao.trim()};
+    const data={tipo:kind,cargo_destino:["promocao","rebaixamento","alteracao_funcao"].includes(kind)?f.cargo_destino:null,data_admissao:kind==="admissao"?f.data_admissao:null,observacao:f.observacao.trim()};
     const fingerprint=JSON.stringify(data);if(!operation||operation.fingerprint!==fingerprint)operation={fingerprint,key:crypto.randomUUID()};
     run(async()=>{const result=await request({action:"movement_register",ticket,...data,chave:operation.key});changed=true;operation=null;try{await load();}catch(_){return result.message+" Atualize a ficha para conferir.";}return result.message;});
   });
@@ -1586,7 +1659,8 @@ async function rhLoadPermissions(){
   const button=document.createElement("button");
   button.type="button";button.className="header-action repasse-btn";button.title="Registrar venda / Controle de repasses";
   button.setAttribute("aria-label",button.title);
-  button.innerHTML='<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>';
+  //button.innerHTML='<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>';
+  button.innerHTML='<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v18M7 12l10-9M7 12l10 9M2.5 12h9M7 12h9"/></svg>';
   document.querySelector(".total-panel").append(button);
   const overlay=document.createElement("div");overlay.className="finance-overlay";overlay.hidden=true;
   overlay.innerHTML='<section class="finance-modal" role="dialog" aria-modal="true" aria-labelledby="finance-title"><header class="finance-header"><div><h2 id="finance-title">Controle de repasses</h2><p id="finance-name"></p></div><button type="button" class="summary-close" data-faction="close" aria-label="Fechar">×</button></header><nav class="finance-tabs" aria-label="Repasses"></nav><div class="finance-body"></div><div class="finance-status" role="status"></div></section>';

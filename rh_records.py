@@ -1,12 +1,13 @@
 """Read-only functional records, with server-side identity and scope verification."""
 import re
 from rh_identity import synchronize,public_identity,ROLE_NAMES
+from rh_admissions import admission_days
 from supabase_repository import SupabaseRepository,RepositoryError
 
 PAGE=20
 PERSON_FIELDS=("nome","id_cidade","cargo","situacao","data_admissao","atualizado_em")
 SUMMARY_FIELDS=("cursos_concluidos","promocoes","advertencias","ausencias")
-HISTORY_FIELDS=("id","tipo_movimentacao","observacao","responsavel_nome","responsavel_cargo","registrado_em","cargo_destino","curso")
+HISTORY_FIELDS=("id","tipo_movimentacao","observacao","responsavel_nome","responsavel_cargo","registrado_em","cargo_anterior","cargo_destino","curso","situacao_discord")
 TECH_ROLES={"AdministrativoHP","FarmáciaHP","FarmaciaHP"}
 
 def plain(value):
@@ -29,6 +30,7 @@ def normalize(data,expected,offset):
     result_person={k:plain(person.get(k)) for k in PERSON_FIELDS}
     result_person["cargo"]=role(person.get("cargo"))
     result_person["id_cidade"]=expected
+    result_person["dias_admissao"]=admission_days(result_person.get("data_admissao"))
     if not result_person["nome"] or not result_person["cargo"] or result_person["situacao"] not in ("ativo","ausente","suspenso","exonerado"):
         raise RepositoryError("Dados funcionais inconsistentes.")
     counts={}
@@ -40,7 +42,17 @@ def normalize(data,expected,offset):
     for r in history:
         if not isinstance(r,dict):raise RepositoryError("Histórico funcional inconsistente.")
         h={k:plain(r.get(k)) for k in HISTORY_FIELDS}
-        for key in ("cargo_destino","responsavel_cargo"):h[key]=role(h[key])
+        for key in ("cargo_anterior","cargo_destino","responsavel_cargo"):h[key]=role(h[key])
+        h["retificada"]=r.get("retificada") is True
+        conference=r.get("conferencia")
+        if conference is not None:
+            if (h["tipo_movimentacao"] not in ("promocao","rebaixamento","exoneracao","alteracao_funcao")
+                    or not isinstance(conference,dict)
+                    or not isinstance(conference.get("registrado_em"),str)):
+                raise RepositoryError("Conferência funcional inconsistente.")
+            h["conferencia"]={k:plain(conference.get(k)) for k in
+                ("registrado_em","responsavel_nome","responsavel_cargo","observacao")}
+            h["conferencia"]["responsavel_cargo"]=role(h["conferencia"]["responsavel_cargo"])
         items.append(h)
     total=data.get("total_historico")
     if type(total) is not int or total<0:raise RepositoryError("Total do histórico inválido.")
@@ -72,7 +84,7 @@ def record_action(payload,actor,repo=None):
     elif not identity["permissoes"]["ficha"]:
         raise PermissionError("Ficha funcional não autorizada.")
     # The own-record path never accepts a target ID from the browser.
-    result=repo._request("rpc/hp_rh_consultar_ficha",payload={
+    result=repo._request("rpc/hp_rh_agrupada_consultar_ficha",payload={
         "p_solicitante":actor["discord_id"],"p_id_cidade":target,
         "p_offset":offset,"p_limite":PAGE})
     return normalize(result,target or identity["id_cidade"],offset)

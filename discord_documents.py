@@ -29,10 +29,11 @@ DOCS={
  "toxoplasmosis":("LABORATORIO","Toxoplasmose"),
  "dna":("LABORATORIO","Teste de DNA"),
  "trainingAero":("AEROMEDICO","Certificado de Aeromédico"),
- "trainingSoc":("SOCORRISTA","Certificado de Socorrista")
+ "trainingSoc":("SOCORRISTA","Certificado de Socorrista"),
+ "trainingGam":("GAM","Certificado de GAM")
 }
 SECOND={"adoption","apprentice","birth","vaccination"}
-TRAINING={"trainingAero","trainingSoc"}
+TRAINING={"trainingAero","trainingSoc","trainingGam"}
 
 class DeliveryError(Exception):
     pass
@@ -214,7 +215,7 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     boundary="hp_"+secrets.token_hex(18)
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
     filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
-    content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA"))
+    content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA","GAM"))
     payload=document_components(content,[{"id":0,"filename":filename}])
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
@@ -239,7 +240,7 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
 def send_training_failure(actor,key,values,opener=urlopen):
     course_fonts(key,actor.get("signature_roles",[]))
     channel,title=route(key,False)
-    content=(f"**Parecer — {title.replace('Certificado de ', 'Formação de ')}**\n"
+    content=(f"**Parecer — {'Formação no GAM' if key=='trainingGam' else title.replace('Certificado de ', 'Formação de ')}**\n"
              f"**Aluno:** {_plain_text(values['nome'])}\n"
              f"**ID:** {_plain_text(values['id'])}\n"
              f"**Instrutor responsável:** {_plain_text(values['medico_nome'])}\n"

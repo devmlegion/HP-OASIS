@@ -11,11 +11,12 @@ from rh_movement_delivery import deliver
 
 TZ=ZoneInfo("America/Sao_Paulo")
 TYPES={"admissao":("👤 Admissão",0x36A269),"promocao":("⬆️ Promoção",0x36A269),
-    "rebaixamento":("⬇️ Rebaixamento",0xE58A3B),"advertencia":("⚠️ Advertência",0xEAB54B),
+    "alteracao_funcao":("🔄 Alteração de função",0x3983C9),"rebaixamento":("⬇️ Rebaixamento",0xE58A3B),"advertencia":("⚠️ Advertência",0xEAB54B),
     "exoneracao":("❌ Exoneração",0xD14B4B)}
 DIRECTION={"diretor","diretora"}
-DESTINATIONS=[{"codigo":k,"nome":v} for k,v in ROLE_NAMES.items() if k not in DIRECTION and k!="jovem_aprendiz"]
-SELECT="id,funcionario_discord_id,funcionario_nome,funcionario_id_cidade,funcionario_cargo,tipo,cargo_anterior,cargo_destino,data_admissao,observacao,responsavel_nome,responsavel_cargo,situacao_discord,conferido_em,discord_mensagem_id,discord_publicado_em,discord_entrega_incerta,registrado_em"
+CARGO_MOVES=("promocao","alteracao_funcao","rebaixamento")
+EFFECTIVE="rh_movimentacoes_efetivas"
+SELECT="id,funcionario_discord_id,funcionario_nome,funcionario_id_cidade,funcionario_cargo,tipo,cargo_anterior,cargo_destino,data_admissao,observacao,responsavel_nome,responsavel_cargo,situacao_discord,conferido_em,discord_mensagem_id,discord_publicado_em,discord_entrega_incerta,registrado_em,retificada,conferido_por_discord_id"
 PERSON="discord_id,id_cidade,nome,cargo_codigo,situacao,data_admissao"
 PAGE=20
 
@@ -37,13 +38,42 @@ def allowed_target(person,actor,role):
     if person["discord_id"]==actor["discord_id"]:raise PermissionError("Não é permitido movimentar a própria ficha.")
     if person["cargo_codigo"] in DIRECTION and role not in DIRECTION:raise PermissionError("Procedimento restrito à direção.")
 
+def movement_destinations(repo,person):
+    result={k:[] for k in CARGO_MOVES}
+    code=person["cargo_codigo"]
+    if person["situacao"] not in ("ativo","ausente") or code in DIRECTION|{"jovem_aprendiz"}:return result
+    rows=repo._request("rh_cargos",{"select":"codigo,nome,nivel_progressao,tipo,discord_role_id,cargo_principal","order":"prioridade.asc"})
+    if not isinstance(rows,list) or any(not isinstance(r,dict) for r in rows):raise RepositoryError("Hierarquia funcional indisponível.")
+    current=[r for r in rows if r.get("codigo")==code]
+    if len(current)!=1 or type(current[0].get("nivel_progressao")) is not int:raise RepositoryError("Nível funcional não configurado.")
+    level=current[0]["nivel_progressao"]
+    mains={r["nivel_progressao"]:r for r in rows if r.get("cargo_principal") is True and type(r.get("nivel_progressao")) is int and r.get("codigo") in ROLE_NAMES}
+    for r in rows:
+        dest=r.get("codigo");n=r.get("nivel_progressao")
+        if dest not in ROLE_NAMES or dest in DIRECTION|{"jovem_aprendiz",code} or r.get("tipo")!="carreira" or not re.fullmatch(r"[0-9]{17,20}",str(r.get("discord_role_id") or "")) or type(n) is not int:continue
+        entry={"codigo":dest,"nome":ROLE_NAMES[dest]}
+        if n==level+1:
+            main=mains.get(n)
+            if not main:raise RepositoryError("Cargo principal do próximo nível não configurado.")
+            result["promocao"].append({**entry,"nivel":n,"principal_codigo":main["codigo"],"principal_nome":ROLE_NAMES[main["codigo"]]})
+        elif n==level:result["alteracao_funcao"].append(entry)
+        elif n<level and r.get("cargo_principal") is True:result["rebaixamento"].append(entry)
+    return result
+
+def pending_movement(repo,person):
+    rows=repo._request(EFFECTIVE,{"funcionario_discord_id":"eq."+person["discord_id"],"tipo":"in.(promocao,alteracao_funcao,rebaixamento)","situacao_discord":"eq.pendente","select":"id","limit":1})
+    if not isinstance(rows,list):raise RepositoryError("Movimentações pendentes indisponíveis.")
+    return bool(rows)
+
 def movement_public(r,actor,role):
     return {k:r.get(k) for k in ("id","funcionario_nome","funcionario_id_cidade","funcionario_cargo","tipo","data_admissao","observacao","responsavel_nome","responsavel_cargo","situacao_discord","conferido_em","registrado_em")} | {
         "cargo_anterior":ROLE_NAMES.get(r.get("cargo_anterior"),r.get("cargo_anterior")),
         "cargo_destino":ROLE_NAMES.get(r.get("cargo_destino"),r.get("cargo_destino")),
         "discord_publicado":bool(r.get("discord_publicado_em")),
         "discord_entrega_incerta":bool(r.get("discord_entrega_incerta")),
-        "pode_conferir":r.get("situacao_discord")=="pendente" and r.get("funcionario_discord_id")!=actor["discord_id"] and (r.get("cargo_anterior") not in DIRECTION or role in DIRECTION)
+        "retificada":r.get("retificada") is True,
+        "pode_publicar":not r.get("retificada") and not r.get("discord_publicado_em") and not r.get("discord_entrega_incerta"),
+        "pode_conferir":not r.get("retificada") and r.get("situacao_discord")=="pendente" and r.get("funcionario_discord_id")!=actor["discord_id"] and (r.get("cargo_anterior") not in DIRECTION or role in DIRECTION)
     }
 
 def movement_embed(r,conference=None):
@@ -54,6 +84,7 @@ def movement_embed(r,conference=None):
     field("Funcionário",r["funcionario_nome"]);field("ID",r["funcionario_id_cidade"])
     field("Cargo",r["funcionario_cargo"])
     if r.get("cargo_destino"):field("Cargo de destino",ROLE_NAMES.get(r["cargo_destino"],r["cargo_destino"]))
+    if r["tipo"]=="alteracao_funcao":field("Nível hierárquico","Mantido — alteração de função")
     if r.get("data_admissao"):field("Data de admissão",date.fromisoformat(r["data_admissao"]).strftime("%d/%m/%Y"))
     field("Observação",r.get("observacao"))
     field("Responsável pelo registro",r["responsavel_nome"]+" · "+r["responsavel_cargo"])
@@ -110,18 +141,20 @@ def movement_action(config,payload,actor,repo=None):
         if not isinstance(city,str) or not re.fullmatch(r"[0-9]{1,30}",city):raise ValueError("Informe o ID da cidade.")
         if type(offset) is not int or not 0<=offset<=1000000:raise ValueError("Página inválida.")
         person=target(repo,{"id_cidade":"eq."+city});allowed_target(person,actor,role)
-        rows=repo._request("rh_movimentacoes",{"funcionario_discord_id":"eq."+person["discord_id"],"select":SELECT,
+        rows=repo._request(EFFECTIVE,{"funcionario_discord_id":"eq."+person["discord_id"],"select":SELECT,
             "order":"registrado_em.desc,id.desc","offset":offset,"limit":PAGE+1})
         if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=person["discord_id"] for r in rows):raise RepositoryError("Histórico de movimentações inconsistente.")
         state=person["situacao"];code=person["cargo_codigo"]
         types=[]
         if state!="suspenso" and (not person.get("data_admissao") and state!="exonerado" or state=="exonerado" and code in ("auxiliar_enfermagem","jovem_aprendiz")):types.append("admissao")
-        if state in ("ativo","ausente") and code not in DIRECTION|{"jovem_aprendiz"}:types.extend(("promocao","rebaixamento"))
+        destinations=movement_destinations(repo,person)
+        pending=any(destinations.values()) and pending_movement(repo,person)
+        if not pending:types.extend(k for k,options in destinations.items() if options)
         if state!="exonerado":types.extend(("advertencia","exoneracao"))
         ticket=seal(config,{"purpose":"rh_movement_target","expires":min(actor["expires"],int(time.time())+600),
             "solicitante":uid,"target":person["discord_id"],"id_cidade":city,"cargo_codigo":code,"situacao":state,"data_admissao":person.get("data_admissao")})
         return {"funcionario":{"nome":person["nome"],"id_cidade":city,"cargo":ROLE_NAMES[code],"cargo_codigo":code,"situacao":state},
-            "tipos":types,"destinos":[c for c in DESTINATIONS if c["codigo"]!=code],"ticket":ticket,"hoje":datetime.now(TZ).date().isoformat(),
+            "tipos":types,"destinos":destinations,"alteracao_pendente":bool(pending),"ticket":ticket,"hoje":datetime.now(TZ).date().isoformat(),
             "rows":[movement_public(r,actor,role) for r in rows[:PAGE]],"next_offset":offset+PAGE if len(rows)>PAGE else None}
     if action=="movement_register":
         ticket=payload.get("ticket")
@@ -137,8 +170,8 @@ def movement_action(config,payload,actor,repo=None):
         if note is not None and not isinstance(note,str):raise ValueError("Observação inválida.")
         note=(note or "").strip()
         if len(note)>500 or (kind!="admissao" and not note):raise ValueError("Informe uma observação de até 500 caracteres.")
-        if kind in ("promocao","rebaixamento"):
-            if not isinstance(dest,str) or dest not in {c["codigo"] for c in DESTINATIONS} or dest==person["cargo_codigo"]:raise ValueError("Cargo de destino inválido.")
+        if kind in CARGO_MOVES:
+            if not isinstance(dest,str) or dest not in {c["codigo"] for c in movement_destinations(repo,person)[kind]}:raise ValueError("Cargo de destino inválido para esta movimentação.")
         elif dest is not None:raise ValueError("Cargo de destino não permitido.")
         if kind=="admissao":
             if not isinstance(admission,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",admission) or date.fromisoformat(admission)>datetime.now(TZ).date():
@@ -150,14 +183,21 @@ def movement_action(config,payload,actor,repo=None):
         expected=person["discord_id"]
     else:
         mid=uuid(payload.get("id"))
-        rows=repo._request("rh_movimentacoes",{"id":"eq."+mid,"select":SELECT,"limit":1})
+        rows=repo._request(EFFECTIVE,{"id":"eq."+mid,"select":SELECT,"limit":1})
         if not isinstance(rows,list) or len(rows)!=1:raise ValueError("Movimentação não localizada.")
         old=rows[0]
+        if old.get("retificada"):raise ValueError("Movimentação retificada em auditoria; o comunicado original foi preservado.")
         if old["funcionario_discord_id"]==uid or (old["cargo_anterior"] in DIRECTION and role not in DIRECTION):raise PermissionError("Conferência não autorizada.")
         row=old if action=="movement_publish" else repo._request("rpc/hp_rh_conferir_movimentacao",payload={"p_movimentacao_id":mid,"p_responsavel":uid})
         expected=old["funcionario_discord_id"]
     if isinstance(row,list):row=row[0] if len(row)==1 else None
     if not isinstance(row,dict) or row.get("funcionario_discord_id")!=expected:raise RepositoryError("Não foi possível confirmar a movimentação.")
+    if action=="movement_register":
+        effective=repo._request(EFFECTIVE,{"id":"eq."+row["id"],"select":SELECT,"limit":1})
+        if not isinstance(effective,list) or len(effective)!=1 or effective[0].get("funcionario_discord_id")!=expected:
+            raise ValueError("Movimentação invalidada ou não localizada na auditoria.")
+        if effective[0].get("retificada"):
+            raise ValueError("Movimentação retificada em auditoria; o comunicado original foi preservado.")
     message="Movimentação registrada."
     if row.get("situacao_discord")=="pendente":message+=" Realize a alteração no Discord e confirme manualmente."
     elif action=="movement_confirm":message="Conferência manual registrada."

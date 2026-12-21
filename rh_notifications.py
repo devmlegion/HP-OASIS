@@ -13,7 +13,7 @@ def scope(actor):
     # Only the verified, server-side session supplies role information.
     roles=set(actor.get("signature_roles",[]))
     return {"p_func":actor["discord_id"],
-            "p_cursos":[code for role,code in (("aero","aeromedico"),("soc","socorrista")) if role in roles],
+            "p_cursos":[code for role,code in (("aero","aeromedico"),("soc","socorrista"),("soc","gam")) if role in roles],
             "p_direcao":actor.get("rh_direction") is True or bool(roles & {"director","directress"})}
 
 

@@ -1943,3 +1943,11 @@ body::before { opacity: .025; }
   .rh-notice-list{padding:8px}
   .rh-notice-row .finance-actions{gap:6px}
 }
+
+/* Ficha funcional: confirmação vinculada à movimentação original. */
+.rh-record-event .rh-record-author{font-weight:normal}
+.rh-record-conference{border-top:1px solid var(--border);margin-top:12px;padding-top:10px;display:grid;gap:4px;overflow-wrap:anywhere}
+.rh-record-conference p{margin:0}
+
+.rh-blue{color:#75b6ff}
+:root[data-theme="light"] .rh-blue{color:#2167b3}

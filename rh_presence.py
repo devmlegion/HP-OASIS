@@ -6,6 +6,7 @@ from discord_auth import seal,unseal,AuthError
 from rh_identity import synchronize,public_identity,ROLE_NAMES
 from supabase_repository import SupabaseRepository,RepositoryError
 from rh_notifications import consult,acknowledge
+from rh_admissions import consult as consult_admissions
 
 def identity(actor):
     uid=actor.get("discord_id")
@@ -35,7 +36,7 @@ def presence_action(config,payload,actor,repo=None):
         return consult(repo or SupabaseRepository(),actor,payload.get("offset",0))
     if action=="notifications_ack" and set(payload)=={"action","id"}:
         return acknowledge(repo or SupabaseRepository(),actor,payload["id"])
-    if action=="heartbeat" and (set(payload)=={"action"} or (set(payload)=={"action","notifications"} and payload.get("notifications") is True)):
+    if action=="heartbeat" and set(payload)<={"action","notifications","admissions"} and all(payload[k] is True for k in ("notifications","admissions") if k in payload):
         provided_repo=repo
         repo=repo or SupabaseRepository()
         result=repo._request("rpc/hp_rh_presenca_sinal",payload={"p_func":uid,
@@ -49,6 +50,13 @@ def presence_action(config,payload,actor,repo=None):
             except RepositoryError:
                 # Presence remains independent of a temporary notification error.
                 pass
+        if payload.get("admissions") is True:
+            try:
+                admission_repo=provided_repo or SupabaseRepository(opener=lambda req,timeout:urlopen(req,timeout=min(timeout,4)))
+                response["admissions_pending"]=consult_admissions(admission_repo,actor)["pendentes"]
+            except RepositoryError:
+                # No details or errors about restricted evaluations on general heartbeat.
+                response["admissions_pending"]=0
         return response
     if action!="snapshot" or set(payload)!={"action","ticket"}:
         raise ValueError("Operação de presença inválida.")
