@@ -40,7 +40,9 @@ def place_text(page,value,style,x,y,width,size,color,*,signature_stroke=False,ac
     if size<8:raise ValueError("Nome longo demais para o certificado.")
     fontname="hp"+style.replace("_","")
     page.insert_font(fontname=fontname,fontfile=str(path))
-    options={"fill":color,"render_mode":2,"border_width":.012} if signature_stroke else {}
+    # PyMuPDF scales border_width by font size: preserve the approved
+    # absolute 0.14 pt vector outline, rather than an oversized fake bold.
+    options={"fill":color,"render_mode":2,"border_width":.14/size} if signature_stroke else {}
     contents_before=set(page.get_contents()) if actual_text else set()
     page.insert_text((x-font.text_length(value,fontsize=size)/2,y),value,fontname=fontname,fontsize=size,color=color,overlay=True,**options)
     if actual_text:
@@ -187,14 +189,23 @@ def render_institutional_certificate(key,name):
         if page.get_text().strip() or len(page.get_drawings())!=1 or not page.get_images():
             raise ValueError("Não foi possível preservar o timbrado institucional.")
         x=page.rect.width/2;color=(.09,.16,.24)
-        place_text(page,"CERTIFICADO DE HABILITAÇÃO INSTITUCIONAL","bold",x,86,450,18,color)
-        place_text(page,specialty.upper(),"bold",x,110,330,14,color)
-        place_text(page,"O Hospital do Sul reconhece a habilitação institucional de","regular",x,137,390,11.5,color)
+        # The approved origin font is bundled, so the Vercel runtime never
+        # depends on fonts installed in its operating system.
+        title_path=font_path("NotoSerifDisplay-Bold")
+        title_font=fitz.Font(fontfile=str(title_path))
+        page.insert_font(fontname="hpInstitutionTitle",fontfile=str(title_path))
+        for title,baseline in (("CERTIFICADO DE",86),
+                               ("HABILITAÇÃO INSTITUCIONAL",128)):
+            size=19
+            page.insert_text((x-title_font.text_length(title,fontsize=size)/2,baseline),
+                             title,fontname="hpInstitutionTitle",fontsize=size,
+                             color=color,overlay=True)
+        place_text(page,"O Hospital do Sul reconhece a habilitação institucional de","regular",x,149.5,390,11.5,color)
         place_text(page,name,"bold",*SPECIALIZATION_LAYOUTS[key]["student"],color)
         place_text(page,"para exercer as atribuições de Médico Especialista em "+specialty+",","regular",x,207,430,11.5,color)
         place_text(page,"conforme reconhecimento formal da Direção.","regular",x,223,390,11.5,color)
         page.draw_line((x-85,287.26),(x+85,287.26),color=(.22,.29,.35),width=.55)
-        place_text(page,signer,signer_role,x,280,160,17 if signer_role=="diretora" else 24,(0,0,0),actual_text=True)
+        place_text(page,signer,signer_role,x,280,160,17 if signer_role=="diretora" else 24,(0,0,0),signature_stroke=(signer_role=="diretor"),actual_text=True)
         place_text(page,"Diretora" if signer_role=="diretora" else "Diretor","regular",x,300,140,9,color)
         doc.set_metadata({"title":"Hospital do Sul — Habilitação Institucional em "+specialty,
                           "subject":"Reconhecimento institucional fictício — Hospital do Sul OASIS","author":"Hospital do Sul OASIS"})
