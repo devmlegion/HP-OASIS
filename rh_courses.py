@@ -5,7 +5,7 @@ from uuid import UUID
 import re
 
 from rh_identity import synchronize,public_identity
-from rh_specializations import (assessment_policy, SPECIALIZATIONS, refresh_permissions, assessment_view, mutate, SPECIALIZATION_FIELDS)
+from rh_specializations import (assessment_policy, SPECIALIZATIONS, refresh_permissions, assessment_view, mutate, SPECIALIZATION_FIELDS, instructor_options)
 from supabase_repository import SupabaseRepository,RepositoryError
 from discord_documents import _plain_text,webhook_url,DeliveryError,DOCUMENT_COLOR,document_components,message_content
 from rh_course_delivery import deliver,publish,deliver_certificate
@@ -331,8 +331,8 @@ def courses_action(payload,actor,repo=None,current=None):
         raise ValueError("Operação de curso inválida.")
     repo=repo or SupabaseRepository()
     identity=public_identity(synchronize(actor,repo),actor)
-    if not action.startswith("specialization_exam_") and action not in ("course_certificate","course_complete") and not (action=="course_instructor_list" and payload.get("grupo","formacao")=="formacao"):
-        identity=refresh_permissions(identity,repo)
+    if not action.startswith(("specialization_exam_","specialization_habilitation_")) and action not in ("course_certificate","course_complete") and not (action=="course_instructor_list" and payload.get("grupo","formacao")=="formacao"):
+        identity=refresh_permissions(identity,repo,actor)
     current=current or datetime.now(TZ)
     if action.startswith("specialization_"):return mutate(payload,actor,identity,repo,current)
     if action=="course_certificate":
@@ -445,11 +445,11 @@ def instructor_action(payload,actor,identity,repo,current):
         if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection or (payload.get("id") is not None and r.get("id")!=identifier(payload["id"])) for r in rows):
             raise RepositoryError("Não foi possível confirmar as solicitações.")
         return {"identity":identity,"cursos":prepared,"hoje":current.astimezone(TZ).date().isoformat(),
-                "rows":[course_view(r,current,actor,identity,repo,True,can_instruct=any(x["codigo"]==r["curso_codigo"] and x["disponivel"] for x in prepared) and not direction) for r in rows[:PAGE]],
+                "rows":[course_view(r,current,actor,identity,repo,True,can_instruct=any(x["codigo"]==r["curso_codigo"] and x["disponivel"] for x in instructor_options(identity["permissoes"]))) for r in rows[:PAGE]],
                 "next_offset":offset+PAGE if len(rows)>PAGE else None,"preparacao":not rows and not any(x["disponivel"] for x in prepared),"avaliacao":assessment_policy()}
     if action=="course_instructor_list" and payload.get("grupo","formacao")!="formacao":raise ValueError("Grupo de cursos inválido.")
-    if action=="course_analyze" and not direction:
-        authorized += [r["codigo"] for r in identity["permissoes"]["especializacoes_gestao"] if r["disponivel"]]
+    if action=="course_analyze":
+        authorized += [r["codigo"] for r in instructor_options(identity["permissoes"]) if r["disponivel"]]
     if not authorized and not (direction and action=="course_instructor_list"):raise PermissionError("Acesso exclusivo aos instrutores autorizados.")
     if action=="course_instructor_list":
         visible=sorted(COURSES) if direction else authorized

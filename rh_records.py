@@ -3,6 +3,7 @@ import re
 from rh_identity import synchronize,public_identity,ROLE_NAMES
 from rh_admissions import admission_days
 from supabase_repository import SupabaseRepository,RepositoryError
+from rh_specializations import FOUNDING_DIRECTION,habilitation_records
 
 PAGE=20
 PERSON_FIELDS=("nome","id_cidade","cargo","situacao","data_admissao","atualizado_em")
@@ -88,6 +89,19 @@ def record_action(payload,actor,repo=None):
         "p_solicitante":actor["discord_id"],"p_id_cidade":target,
         "p_offset":offset,"p_limite":PAGE})
     record=normalize(result,target or identity["id_cidade"],offset)
+    # Institutional recognition is separate from completed courses and reports.
+    owner=actor["discord_id"] if not target or target==identity["id_cidade"] else None
+    if owner is None and (identity["permissoes"].get("acompanhar_cursos") is True
+                          or record["funcionario"]["cargo"] in ("Diretor","Diretora")):
+        matches=repo._request("rh_funcionarios",{"id_cidade":"eq."+target,
+            "discord_id":"in.("+",".join(FOUNDING_DIRECTION.values())+")",
+            "select":"discord_id,id_cidade","limit":2})
+        if not isinstance(matches,list) or len(matches)>1 or any(
+            not isinstance(r,dict) or r.get("id_cidade")!=target or r.get("discord_id") not in FOUNDING_DIRECTION.values() for r in matches):
+            raise RepositoryError("Habilitação funcional não confirmada.")
+        owner=matches[0]["discord_id"] if matches else None
+    if owner in FOUNDING_DIRECTION.values():
+        record["habilitacoes_institucionais"]=habilitation_records(repo,owner)
     if identity["permissoes"].get("acompanhar_cursos") is True:
         record["laudos_restritos"]=True
     return record

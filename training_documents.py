@@ -97,7 +97,7 @@ SPECIALIZATION_LAYOUTS={
     "trainingPsicologia":{**_SPECIALIZATION_16_9,"sha256":"c7bbc65a6da8f25ea93bdeb638199247c4c44a3208aeb5fa851dc00766c09e10","delivery_sha256":"caba804ab783131e7be1ab418e9c7c55ec22c0202c69d1437a29de679144b1b2"},
 }
 SPECIALIZATION_FONTS=frozenset(name for name in STYLES if STYLES[name].startswith("role_")
-                               and name not in {"Allison","Oooh Baby","Qwigley","WindSong","Mrs Saint Delafield","Mea Culpa"})
+                               and name not in {"Allison","Oooh Baby","Qwigley","WindSong","Mrs Saint Delafield","Mea Culpa"}) | {"Manuscrita"}
 
 def _verified_template_bytes(raw, layout):
     # Only reviewed template revisions are accepted. A separately verified
@@ -158,4 +158,47 @@ def render_specialization_certificate(key,values,title):
         doc.subset_fonts()
         pdf=doc.tobytes(garbage=4,deflate=True)
     if not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:raise ValueError("Certificado inválido ou excede o limite de envio.")
+    return pdf
+
+
+def render_institutional_certificate(key,name):
+    """Separate initial-recognition certificate; never represents a completed course."""
+    from rh_specializations import SPECIALIZATIONS
+    if not specialization_template_ready(key):raise ValueError("Timbrado oficial ainda não aprovado.")
+    if not isinstance(name,str) or not 1<=len(name.strip())<=110:
+        raise ValueError("Nome institucional inválido.")
+    name=" ".join(name.split())
+    code=next(code for code,(_,model,_) in SPECIALIZATIONS.items() if model==key)
+    specialty={"psicologia":"Psicologia","cirurgia":"Cirurgia","anestesiologia":"Anestesiologia",
+               "obstetricia":"Obstetrícia","pediatria":"Pediatria"}[code]
+    _,beneficiary_role=SPECIALIZATION_DIRECTION[key]
+    signer_role="diretora" if beneficiary_role=="diretor" else "diretor"
+    signer="Yasmin Legion" if signer_role=="diretora" else "Maske Legion"
+    raw=(TEMPLATES/(key+".pdf")).read_bytes()
+    if not _verified_template_bytes(raw,SPECIALIZATION_LAYOUTS[key]):raise ValueError("Timbrado divergente.")
+    with fitz.open(stream=raw,filetype="pdf") as doc:
+        page=doc[0]
+        # Remove all original completion text, both signature lines and the
+        # original responsible director signature; retain the underlying artwork.
+        for box in page.get_text("blocks"):
+            if box[6]==0:page.add_redact_annot(fitz.Rect(box[:4]),fill=False,cross_out=False)
+        page.add_redact_annot(fitz.Rect(130,250,465,305),fill=False,cross_out=False)
+        page.apply_redactions(images=0,graphics=2,text=0)
+        if page.get_text().strip() or len(page.get_drawings())!=1 or not page.get_images():
+            raise ValueError("Não foi possível preservar o timbrado institucional.")
+        x=page.rect.width/2;color=(.09,.16,.24)
+        place_text(page,"CERTIFICADO DE HABILITAÇÃO INSTITUCIONAL","bold",x,86,450,18,color)
+        place_text(page,specialty.upper(),"bold",x,110,330,14,color)
+        place_text(page,"O Hospital do Sul reconhece a habilitação institucional de","regular",x,137,390,11.5,color)
+        place_text(page,name,"bold",*SPECIALIZATION_LAYOUTS[key]["student"],color)
+        place_text(page,"para exercer as atribuições de Médico Especialista em "+specialty+",","regular",x,207,430,11.5,color)
+        place_text(page,"conforme reconhecimento formal da Direção.","regular",x,223,390,11.5,color)
+        page.draw_line((x-85,287.26),(x+85,287.26),color=(.22,.29,.35),width=.55)
+        place_text(page,signer,signer_role,x,280,160,17 if signer_role=="diretora" else 24,(0,0,0),actual_text=True)
+        place_text(page,"Diretora" if signer_role=="diretora" else "Diretor","regular",x,300,140,9,color)
+        doc.set_metadata({"title":"Hospital do Sul — Habilitação Institucional em "+specialty,
+                          "subject":"Reconhecimento institucional fictício — Hospital do Sul OASIS","author":"Hospital do Sul OASIS"})
+        doc.subset_fonts()
+        pdf=doc.tobytes(garbage=4,deflate=True)
+    if not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:raise ValueError("Certificado inválido.")
     return pdf

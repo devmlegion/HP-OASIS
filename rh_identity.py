@@ -4,7 +4,7 @@ import os
 import re
 from urllib.request import urlopen
 from supabase_repository import SupabaseRepository, RepositoryError
-from rh_specializations import prepared_courses, student_courses
+from rh_specializations import prepared_courses, student_courses, FOUNDING_DIRECTION
 
 ROLE_NAMES = {
     "diretor": "Diretor", "diretora": "Diretora",
@@ -109,6 +109,7 @@ def public_identity(row, actor):
                            "gestao_rh": active and role in MANAGERS,
                            "acompanhar_cursos": direction,
                            "gerenciar_provas": direction,
+                           "reconhecer_habilitacoes": bool(direction and actor.get("discord_id")==FOUNDING_DIRECTION.get(role)),
                            "especializacoes_gestao": prepared_courses(role, direction) if active else [],
                            "especializacoes_aluno": student_courses(role) if active else [],
                            "instrutor_cursos": courses if active and professional else []}}

@@ -1,7 +1,7 @@
 """Course notification queries; recipients and permissions are enforced by SQL."""
 from uuid import UUID
 from supabase_repository import RepositoryError
-from rh_specializations import SPECIALIZATIONS
+from rh_specializations import SPECIALIZATIONS, institutional_courses
 
 KINDS={"curso_solicitado","curso_agendado","curso_reagendamento_proposto",
        "curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado",
@@ -29,6 +29,9 @@ def scope(actor, repo=None):
         else:
             courses.extend(code for code,(_,_,required) in SPECIALIZATIONS.items() if required==role)
         direction=direction and role in ("diretor","diretora")
+        if direction:
+            try: courses.extend(sorted(institutional_courses(repo,uid,role)))
+            except RepositoryError: pass
     return {"p_func":actor["discord_id"],"p_cursos":courses,"p_direcao":direction}
 
 

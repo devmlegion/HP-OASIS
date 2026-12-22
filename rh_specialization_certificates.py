@@ -6,9 +6,9 @@ import re
 
 from rh_specializations import SPECIALIZATIONS
 from training_documents import (SPECIALIZATION_FONTS, SPECIALIZATION_DIRECTION, specialization_template_ready,
-                                render_specialization_certificate)
+                                render_specialization_certificate, render_institutional_certificate)
 from discord_documents import (webhook_url, document_components, message_content,
-                               DeliveryError, MAX_PDF_BYTES)
+                               DeliveryError, MAX_PDF_BYTES, _plain_text, TZ)
 from rh_course_delivery import publish
 from supabase_repository import RepositoryError
 
@@ -117,8 +117,9 @@ def action(payload,actor,identity,repo,row,assessment,publisher=None):
     if data["publicado"]:return {"ok":True,"message":"Certificado já publicado no Discord."}
     if data["entrega_incerta"]:return {"ok":False,"message":"Entrega pendente de conferência. Não será criado outro envio."}
     code=row["curso_codigo"]
+    # All five specialization certificates share the approved dedicated channel.
     # Never send certificates to an existing clinical/patient webhook.
-    url=webhook_url("CERTIFICADO_"+code.upper())
+    url=webhook_url("CERTIFICADO_ESPECIALISTAS")
     pdf=render(row,data,data["fonte"])
     details={"patient":data["aluno_nome"],"patient_id":data["aluno_id_cidade"],"doctor":data["supervisor_nome"]}
     content=message_content("Certificado — "+SPECIALIZATIONS[code][0],details,datetime.now(TZ),True)
@@ -151,3 +152,71 @@ def action(payload,actor,identity,repo,row,assessment,publisher=None):
     if final.get("situacao")=="pendente" and not uncertain and not mid:
         return {"ok":False,"message":"Discord recusou a publicação. Certificado salvo; tente novamente."}
     return {"ok":False,"message":"Entrega não confirmada. Solicite conferência ao RH."}
+
+
+def institutional_action(payload,actor,identity,repo,publisher=None):
+    """Only reciprocal founding recognition; never share the completion RPC/state."""
+    from rh_specializations import FOUNDING_DIRECTION, INSTITUTIONAL_COURSES, founding_role
+    action=payload.get("action");code=payload.get("curso");role=founding_role(identity,actor)
+    if set(payload)!={"action","curso"} or action not in {
+        "specialization_habilitation_generate","specialization_habilitation_download","specialization_habilitation_publish"}:
+        raise ValueError("Operação institucional inválida.")
+    if not role or not isinstance(code,str) or code not in SPECIALIZATIONS:raise PermissionError("Certificado não autorizado.")
+    peer_role="diretora" if role=="diretor" else "diretor"
+    peer=code in INSTITUTIONAL_COURSES[peer_role]
+    beneficiary=FOUNDING_DIRECTION[peer_role] if peer else FOUNDING_DIRECTION[role]
+    issuer=FOUNDING_DIRECTION[role] if peer else FOUNDING_DIRECTION[peer_role]
+    if not peer and action!="specialization_habilitation_download":raise PermissionError("Não é permitido emitir ou publicar o próprio certificado.")
+    if code not in INSTITUTIONAL_COURSES[peer_role if peer else role]:raise PermissionError("Especialidade não autorizada.")
+    def call(operation,**extra):
+        data=repo._request("rpc/hp_rh_habilitacao_certificado",payload={
+            "p_funcionario":beneficiary,"p_curso_codigo":code,"p_responsavel":actor["discord_id"],"p_acao":operation,**extra})
+        if (not isinstance(data,dict) or data.get("funcionario_discord_id")!=beneficiary or data.get("curso_codigo")!=code
+            or data.get("autorizado_por_discord_id")!=issuer or data.get("emissor") is not peer
+            or any(type(data.get(k)) is not bool for k in ("emitido","publicado","entrega_incerta","em_envio"))
+            or not isinstance(data.get("nome"),str) or not 1<=len(data["nome"].strip())<=110
+            or not isinstance(data.get("id_cidade"),str) or not re.fullmatch(r"[0-9]{1,30}",data["id_cidade"])):
+            raise RepositoryError("Dados do certificado institucional divergentes.")
+        if data["emitido"]!=isinstance(data.get("emitido_em"),str):raise RepositoryError("Estado de emissão divergente.")
+        return data
+    data=call("consultar")
+    if action=="specialization_habilitation_download" and not data["emitido"]:raise PermissionError("Certificado ainda não emitido.")
+    if action=="specialization_habilitation_publish":
+        if not data["emitido"]:raise PermissionError("Emita o certificado antes de publicar.")
+        if data["publicado"]:return {"ok":True,"message":"Certificado institucional já publicado."}
+        if data["entrega_incerta"]:return {"ok":False,"message":"Entrega aguardando conferência. Nenhuma nova mensagem será enviada."}
+    pdf=render_institutional_certificate(SPECIALIZATIONS[code][1],data["nome"])
+    if not isinstance(pdf,bytes) or not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:raise ValueError("Certificado não gerado.")
+    if action=="specialization_habilitation_download":return pdf
+    if action=="specialization_habilitation_generate":
+        saved=call("emitir")
+        if not saved["emitido"] or (saved["nome"],saved["id_cidade"])!=(data["nome"],data["id_cidade"]):
+            raise RepositoryError("Emissão com dados divergentes. Consulte a emissão registrada.")
+        return pdf
+    url=webhook_url("CERTIFICADO_ESPECIALISTAS")
+    filename="habilitacao-institucional-"+code+".pdf"
+    signer="Maske Legion" if role=="diretor" else "Yasmin Legion"
+    title=SPECIALIZATIONS[code][0].replace("Especialização em ","")
+    content=(f"**Certificado de Habilitação Institucional — {title}**\n"
+             f"**Beneficiário:** {_plain_text(data['nome'])}\n**ID:** {_plain_text(data['id_cidade'])}\n"
+             f"**Autorizado por:** {signer}\n**Data e hora do envio:** {datetime.now(TZ).strftime('%d/%m/%Y às %H:%M')}")
+    notice=document_components(content,[{"id":0,"filename":filename}])
+    token=str(uuid4())
+    try:reservation=call("reservar",p_token=token)
+    except RepositoryError:return {"ok":False,"message":"Reserva não confirmada. Confira antes de reenviar."}
+    state=reservation.get("situacao")
+    if state=="publicado":return {"ok":True,"message":"Certificado institucional já publicado."}
+    if state in ("incerta","em_andamento"):return {"ok":False,"message":"Publicação em andamento ou aguardando conferência."}
+    if state!="reservado" or reservation.get("token")!=token or not reservation["em_envio"] or (reservation["nome"],reservation["id_cidade"])!=(data["nome"],data["id_cidade"]):
+        return {"ok":False,"message":"Reserva não validada. Confira antes de reenviar."}
+    mid=None;uncertain=False
+    try:
+        mid=(publisher or publish)({"curso_codigo":code,"discord_mensagem_id":None},notice,url=url,pdf=pdf,filename=filename)
+        if not isinstance(mid,str) or not re.fullmatch(r"[0-9]{17,20}",mid):mid=None;uncertain=True
+    except HTTPError as exc:uncertain=not (400<=exc.code<500)
+    except Exception:uncertain=True
+    try:final=call("entregar",p_token=token,p_msg=mid,p_incerto=uncertain)
+    except RepositoryError:return {"ok":False,"message":"Entrega não confirmada. Confira antes de reenviar."}
+    if mid and final.get("situacao")=="publicado" and final["publicado"]:return {"ok":True,"message":"Certificado institucional publicado no Discord."}
+    if not mid and not uncertain and final.get("situacao")=="pendente":return {"ok":False,"message":"Discord recusou a publicação. Você poderá tentar novamente."}
+    return {"ok":False,"message":"Entrega não confirmada. Solicite conferência para evitar duplicidade."}

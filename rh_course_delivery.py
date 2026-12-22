@@ -7,7 +7,7 @@ from uuid import uuid4
 from discord_documents import webhook_url,DeliveryError,COMPONENTS_V2,components_url,components_acknowledged,prepare_text_publication,text_components_acknowledged
 from supabase_repository import RepositoryError
 
-def publish(row, payload, opener=urlopen, url=None, pdf=None):
+def publish(row, payload, opener=urlopen, url=None, pdf=None, filename=None):
     """Return Discord's acknowledged message ID, preserving the original channel message."""
     parts=urlsplit(url or webhook_url({"aeromedico":"AEROMEDICO","socorrista":"SOCORRISTA","gam":"GAM"}[row["curso_codigo"]]))
     mid=row.get("discord_mensagem_id")
@@ -24,7 +24,9 @@ def publish(row, payload, opener=urlopen, url=None, pdf=None):
         code=row["curso_codigo"]
         if code not in ("aeromedico","socorrista","gam","psicologia","obstetricia","pediatria","cirurgia","anestesiologia"):
             raise DeliveryError("Curso inválido.")
-        filename="certificado-"+code+".pdf"
+        filename=filename or "certificado-"+code+".pdf"
+        if filename not in ("certificado-"+code+".pdf","habilitacao-institucional-"+code+".pdf"):
+            raise DeliveryError("Nome de arquivo inválido.")
         payload={**payload,"attachments":[{"id":0,"filename":filename}]}
         boundary="hp_"+secrets.token_hex(16)
         headers["Content-Type"]="multipart/form-data; boundary="+boundary

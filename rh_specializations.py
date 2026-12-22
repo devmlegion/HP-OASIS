@@ -99,12 +99,49 @@ def availability(repo, options):
     return [{**o,"disponivel":o["codigo"] in ready,
              "situacao":"disponivel" if o["codigo"] in ready else "em_breve"} for o in options]
 
-def refresh_permissions(identity, repo):
+INSTITUTIONAL_COURSES={"diretor": {"psicologia","cirurgia","anestesiologia"},
+                       "diretora": {"obstetricia","pediatria"}}
+FOUNDING_DIRECTION={"diretor":"276886226378686464","diretora":"1004495605269282926"}
+
+def founding_role(identity,actor):
+    role={"Diretor":"diretor","Diretora":"diretora"}.get(identity.get("cargo"))
+    if (role and identity.get("situacao") in ("ativo","ausente")
+            and identity.get("permissoes",{}).get("acompanhar_cursos") is True
+            and actor.get("discord_id")==FOUNDING_DIRECTION[role]):return role
+    return None
+
+def institutional_courses(repo, uid, role):
+    from supabase_repository import RepositoryError
+    allowed=INSTITUTIONAL_COURSES.get(role,set())
+    if not allowed or not isinstance(uid,str) or not re.fullmatch(r"[0-9]{17,20}",uid):return set()
+    rows=repo._request("rh_especializacoes_habilitacoes",{
+        "funcionario_discord_id":"eq."+uid,
+        "select":"funcionario_discord_id,curso_codigo,cargo_institucional","limit":6})
+    if not isinstance(rows,list) or len(rows)>len(allowed) or any(
+        not isinstance(r,dict) or r.get("funcionario_discord_id")!=uid
+        or r.get("cargo_institucional")!=role or r.get("curso_codigo") not in allowed for r in rows):
+        raise RepositoryError("Habilitações institucionais divergentes.")
+    codes={r["curso_codigo"] for r in rows}
+    if len(codes)!=len(rows):raise RepositoryError("Habilitações institucionais duplicadas.")
+    return codes
+
+def instructor_options(perms):
+    # Management visibility is never an instructor authorization.
+    return perms.get("especializacoes_instrutor", [] if perms.get("acompanhar_cursos") else perms.get("especializacoes_gestao",[]))
+
+def refresh_permissions(identity, repo, actor=None):
     from supabase_repository import RepositoryError
     perms=identity["permissoes"]
     for key in ("especializacoes_aluno","especializacoes_gestao"):
         try: perms[key]=availability(repo,perms.get(key,[]))
         except RepositoryError: perms[key]=[{**c,"disponivel":False,"situacao":"em_breve"} for c in perms.get(key,[])]
+    if perms.get("acompanhar_cursos"):
+        role={"Diretor":"diretor","Diretora":"diretora"}.get(identity.get("cargo"))
+        try: codes=institutional_courses(repo,(actor or {}).get("discord_id"),role)
+        except RepositoryError: codes=set()
+        perms["especializacoes_instrutor"]=[c for c in perms["especializacoes_gestao"] if c["codigo"] in codes]
+    else:
+        perms["especializacoes_instrutor"]=list(perms["especializacoes_gestao"])
     return identity
 
 SAFE_EVALUATION="solicitacao_id,curso_codigo,fluxo_versao,avaliador_pratico_discord_id,designado_por_discord_id,decidido_por_discord_id,prova_id,acertos_teoricos,teorica_registrada_em,resultado_pratico,pratica_registrada_em,resultado_calculado,decisao_direcao,decidido_em,estagio_solicitado_em,estagio_aceito_em,consultas_realizadas"
@@ -123,7 +160,7 @@ def assessment_view(repo,row,identity,actor,current):
     own=row["funcionario_discord_id"]==uid
     direction=bool(perms.get("acompanhar_cursos"))
     student=own and any(c["codigo"]==code for c in perms.get("especializacoes_aluno",[]))
-    specialist=not own and any(c["codigo"]==code for c in perms.get("especializacoes_gestao",[]))
+    specialist=not own and any(c["codigo"]==code for c in instructor_options(perms))
     if not (own or direction or specialist): return {}
     a=evaluation(repo,row["id"],code) or {}
     v2=a.get("fluxo_versao")==2
@@ -135,7 +172,10 @@ def assessment_view(repo,row,identity,actor,current):
     assigned=bool(a.get("avaliador_pratico_discord_id"))
     accepted=bool(a.get("estagio_aceito_em"))
     report=bool(a.get("pratica_registrada_em"))
-    supervisor=specialist and a.get("avaliador_pratico_discord_id")==uid
+    assigned_to_actor=a.get("avaliador_pratico_discord_id")==uid
+    supervisor=specialist and assigned_to_actor
+    confidential=direction and not own and not assigned_to_actor
+    designator=a.get("designado_por_discord_id")==uid
     count=a.get("consultas_realizadas",0)
     result={"fluxo_versao":a.get("fluxo_versao"),"teorica_concluida":theory,"estagio_solicitado":asked,
             "supervisor_designado":assigned,"supervisor_responsavel":bool(supervisor),"estagio_aceito":accepted,"laudo_enviado":report,
@@ -147,10 +187,11 @@ def assessment_view(repo,row,identity,actor,current):
             "pode_aceitar_estagio":bool(supervisor and live and assigned and not accepted),
             "pode_registrar_consulta":bool(supervisor and live and accepted and not report and count<5),
             "pode_enviar_laudo":bool(supervisor and live and accepted and not report and count==5),
-            "pode_ver_laudos":bool(direction and v2 and report),
-            "pode_decidir":bool(direction and not own and live and report and theory and count==5)}
-    if student or direction: result["acertos_teoricos"]=a.get("acertos_teoricos")
-    if direction: result["resultado_calculado"]=a.get("resultado_calculado")
+            "pode_ver_laudos":bool(confidential and v2 and report),
+            "pode_decidir":bool(confidential and designator and live and report and theory and count==5),
+            "decisao_repetivel":bool(confidential and designator and v2 and not pending and a.get("decidido_por_discord_id")==uid)}
+    if student or confidential: result["acertos_teoricos"]=a.get("acertos_teoricos")
+    if confidential: result["resultado_calculado"]=a.get("resultado_calculado")
     return result
 
 SPECIALIZATION_FIELDS={name:{"action","id",*fields} for name,fields in {
@@ -178,6 +219,62 @@ def theory_response(result):
     raise RepositoryError("Prova não confirmada.")
 
 SPECIALIZATION_FIELDS["specialization_record_list"]={"action","id_cidade","offset"}
+SPECIALIZATION_FIELDS.update({
+    "specialization_habilitation_list":{"action"},
+    "specialization_habilitation_recognize":{"action","curso","parecer"},
+    "specialization_habilitation_generate":{"action","curso"},
+    "specialization_habilitation_download":{"action","curso"},
+    "specialization_habilitation_publish":{"action","curso"},
+})
+
+def habilitation_records(repo,uid):
+    from supabase_repository import RepositoryError
+    if uid not in FOUNDING_DIRECTION.values():return []
+    role=next(k for k,v in FOUNDING_DIRECTION.items() if v==uid)
+    peer=FOUNDING_DIRECTION["diretora" if role=="diretor" else "diretor"]
+    rows=repo._request("rh_especializacoes_habilitacoes",{
+        "funcionario_discord_id":"eq."+uid,
+        "select":"funcionario_discord_id,curso_codigo,cargo_institucional,autorizado_por_discord_id,registrado_em,certificado_emitido_em,discord_certificado_publicado_em,discord_certificado_entrega_incerta,discord_certificado_envio_em","limit":6})
+    if not isinstance(rows,list) or len(rows)>len(INSTITUTIONAL_COURSES[role]) or any(
+        not isinstance(r,dict) or r.get("funcionario_discord_id")!=uid or r.get("cargo_institucional")!=role
+        or r.get("autorizado_por_discord_id")!=peer or r.get("curso_codigo") not in INSTITUTIONAL_COURSES[role]
+        or not isinstance(r.get("registrado_em"),str)
+        or any(r.get(k) is not None and not isinstance(r[k],str) for k in ("certificado_emitido_em","discord_certificado_publicado_em","discord_certificado_envio_em"))
+        or type(r.get("discord_certificado_entrega_incerta",False)) is not bool for r in rows):
+        raise RepositoryError("Registro de habilitação divergente.")
+    if len({r["curso_codigo"] for r in rows})!=len(rows):raise RepositoryError("Habilitações duplicadas.")
+    return [{"curso_codigo":r["curso_codigo"],"curso":SPECIALIZATIONS[r["curso_codigo"]][0],
+             "registrado_em":r["registrado_em"],"autorizado_por":"Diretora" if role=="diretor" else "Diretor",
+             "certificado_emitido":bool(r.get("certificado_emitido_em")),"publicado":bool(r.get("discord_certificado_publicado_em")),
+             "entrega_incerta":r.get("discord_certificado_entrega_incerta",False),"em_envio":bool(r.get("discord_certificado_envio_em"))} for r in rows]
+
+def habilitation_management(payload,actor,identity,repo):
+    from supabase_repository import RepositoryError
+    role=founding_role(identity,actor)
+    if not role:raise PermissionError("Reconhecimento inicial exclusivo da Direção responsável.")
+    uid=actor["discord_id"];peer_role="diretora" if role=="diretor" else "diretor";peer=FOUNDING_DIRECTION[peer_role]
+    if payload["action"] in {"specialization_habilitation_generate","specialization_habilitation_download","specialization_habilitation_publish"}:
+        from rh_specialization_certificates import institutional_action
+        return institutional_action(payload,actor,identity,repo)
+    if payload["action"]=="specialization_habilitation_recognize":
+        code=payload.get("curso");report=payload.get("parecer")
+        if not isinstance(code,str) or code not in INSTITUTIONAL_COURSES[peer_role]:
+            raise PermissionError("Habilitação não autorizada.")
+        if not isinstance(report,str) or not 1<=len(report.strip())<=MAX_REPORT:
+            raise ValueError("Informe o parecer institucional de até 2000 caracteres.")
+        result=repo._request("rpc/hp_rh_especializacao_reconhecer_habilitacao",payload={
+            "p_funcionario":peer,"p_curso_codigo":code,"p_responsavel":uid,"p_parecer":report.strip()})
+        if isinstance(result,list):result=result[0] if len(result)==1 else None
+        if (not isinstance(result,dict) or result.get("funcionario_discord_id")!=peer or result.get("curso_codigo")!=code
+                or result.get("autorizado_por_discord_id")!=uid or result.get("cargo_institucional")!=peer_role
+                or result.get("parecer")!=report.strip() or not isinstance(result.get("registrado_em"),str)):
+            raise RepositoryError("Reconhecimento não confirmado. Consulte o registro antes de repetir.")
+    registered={r["curso_codigo"]:r for r in habilitation_records(repo,peer)}
+    return {"destinatario":"Diretora — Yasmin Legion" if peer_role=="diretora" else "Diretor — Maske Legion",
+            "cursos":[{"codigo":code,"nome":SPECIALIZATIONS[code][0],"reconhecida":code in registered,
+                       "registrado_em":registered.get(code,{}).get("registrado_em"),
+                       **{k:registered.get(code,{}).get(k,False) for k in ("certificado_emitido","publicado","entrega_incerta","em_envio")}} for code in sorted(INSTITUTIONAL_COURSES[peer_role])],
+            "minhas_habilitacoes":habilitation_records(repo,uid)}
 
 # Question-bank operations never use the student RPC or expose answer keys
 # through the general identity/course catalog.
@@ -259,7 +356,7 @@ def exam_management(payload,actor,identity,repo):
             "registrado_em":stamp,"questoes":clean}
 
 
-def record_list(payload,identity,repo):
+def record_list(payload,identity,repo,actor=None):
     from supabase_repository import RepositoryError
     if identity["permissoes"].get("acompanhar_cursos") is not True:
         raise PermissionError("Laudos reservados à Direção.")
@@ -270,13 +367,18 @@ def record_list(payload,identity,repo):
     if not isinstance(people,list) or len(people)!=1 or people[0].get("id_cidade")!=city:
         raise RepositoryError("Funcionário não localizado.")
     uid=people[0]["discord_id"]
+    viewer=(actor or {}).get("discord_id")
+    if not isinstance(viewer,str) or not re.fullmatch(r"[0-9]{17,20}",viewer):
+        raise PermissionError("Identidade da Direção não confirmada.")
+    if uid==viewer:return {"rows":[],"next_offset":None}
     rows=repo._request("rh_especializacoes_avaliacoes",{
-        "select":"solicitacao_id,curso_codigo,pratica_registrada_em,decisao_direcao,rh_solicitacoes_cursos!inner(funcionario_discord_id)",
+        "select":"solicitacao_id,curso_codigo,pratica_registrada_em,decisao_direcao,avaliador_pratico_discord_id,rh_solicitacoes_cursos!inner(funcionario_discord_id)",
         "rh_solicitacoes_cursos.funcionario_discord_id":"eq."+uid,
+        "avaliador_pratico_discord_id":"neq."+viewer,
         "fluxo_versao":"eq.2","pratica_registrada_em":"not.is.null",
         "order":"pratica_registrada_em.desc,solicitacao_id.desc","offset":offset,"limit":21})
     if not isinstance(rows,list) or len(rows)>21 or any(
-        r.get("rh_solicitacoes_cursos",{}).get("funcionario_discord_id")!=uid or not valid_uuid(r.get("solicitacao_id")) or r.get("curso_codigo") not in SPECIALIZATIONS for r in rows):
+        r.get("rh_solicitacoes_cursos",{}).get("funcionario_discord_id")!=uid or r.get("avaliador_pratico_discord_id") in (None,viewer) or not valid_uuid(r.get("solicitacao_id")) or r.get("curso_codigo") not in SPECIALIZATIONS for r in rows):
         raise RepositoryError("Laudos não confirmados.")
     return {"rows":[{**{k:r.get(k) for k in ("solicitacao_id","curso_codigo","pratica_registrada_em","decisao_direcao")},
         "curso":SPECIALIZATIONS[r["curso_codigo"]][0]} for r in rows[:20]],
@@ -288,7 +390,8 @@ def mutate(payload, actor, identity, repo, current):
     action=payload.get("action");uid=actor["discord_id"]
     if action not in SPECIALIZATION_FIELDS or set(payload)!=SPECIALIZATION_FIELDS[action]:
         raise ValueError("Operação de especialização inválida.")
-    if action=="specialization_record_list":return record_list(payload,identity,repo)
+    if action=="specialization_record_list":return record_list(payload,identity,repo,actor)
+    if action.startswith("specialization_habilitation_"):return habilitation_management(payload,actor,identity,repo)
     if action.startswith("specialization_exam_"):return exam_management(payload,actor,identity,repo)
     sid=identifier(payload.get("id"))
     rows=repo._request("rh_solicitacoes_cursos",{"id":"eq."+sid,"select":SELECT,"limit":1})
@@ -298,7 +401,7 @@ def mutate(payload, actor, identity, repo, current):
     own=row["funcionario_discord_id"]==uid
     student=own and any(c["codigo"]==code for c in perms.get("especializacoes_aluno",[]))
     direction=perms.get("acompanhar_cursos") is True
-    specialist=not own and any(c["codigo"]==code for c in perms.get("especializacoes_gestao",[]))
+    specialist=not own and any(c["codigo"]==code for c in instructor_options(perms))
     if action.startswith("specialization_certificate_"):
         from rh_specialization_certificates import action as certificate_action
         return certificate_action(payload,actor,identity,repo,row,assessment_view(repo,row,identity,actor,current))
@@ -348,7 +451,7 @@ def mutate(payload, actor, identity, repo, current):
         result=call("supervisao",p_supervisor=uid,p_acao="registrar_consulta" if consult else "enviar_laudo",p_chave=key,p_resultado=state,p_laudo=report)
         message="Consulta registrada." if consult else "Laudo enviado à Direção. Não poderá ser alterado."
     else:
-        require(direction and not own)
+        require(view.get("pode_decidir") or view.get("decisao_repetivel"))
         decision=payload["decisao"];report=payload["parecer"]
         if decision not in ("aprovado","reprovado") or not isinstance(report,str) or not report.strip() or len(report)>MAX_REPORT:
             raise ValueError("Informe o parecer final de até 2000 caracteres.")
