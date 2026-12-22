@@ -1,6 +1,7 @@
 """Course notification queries; recipients and permissions are enforced by SQL."""
 from uuid import UUID
 from supabase_repository import RepositoryError
+from rh_specializations import SPECIALIZATIONS
 
 KINDS={"curso_solicitado","curso_agendado","curso_reagendamento_proposto",
        "curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado",
@@ -9,12 +10,26 @@ DESTINATIONS={"aluno","instrutor","direcao"}
 COUNTS=("total","aluno","instrutor","direcao","pendentes_acao")
 
 
-def scope(actor):
+def scope(actor, repo=None):
     # Only the verified, server-side session supplies role information.
     roles=set(actor.get("signature_roles",[]))
-    return {"p_func":actor["discord_id"],
-            "p_cursos":[code for role,code in (("aero","aeromedico"),("soc","socorrista"),("soc","gam")) if role in roles],
-            "p_direcao":actor.get("rh_direction") is True or bool(roles & {"director","directress"})}
+    courses=[code for role,code in (("aero","aeromedico"),("soc","socorrista"),("soc","gam")) if role in roles]
+    direction=actor.get("rh_direction") is True or bool(roles & {"director","directress"})
+    if repo is not None:
+        # Read the functional role without synchronizing or writing on a heartbeat.
+        uid=actor["discord_id"]
+        rows=repo._request("rh_funcionarios",{"discord_id":"eq."+uid,
+            "select":"discord_id,cargo_codigo,situacao","limit":2})
+        if not isinstance(rows,list) or len(rows)>1 or any(
+                not isinstance(r,dict) or r.get("discord_id")!=uid for r in rows):
+            raise RepositoryError("Não foi possível confirmar o escopo das notificações.")
+        role=rows[0].get("cargo_codigo") if rows and rows[0].get("situacao") in ("ativo","ausente") else None
+        if not role or role=="jovem_aprendiz":
+            courses=[]
+        else:
+            courses.extend(code for code,(_,_,required) in SPECIALIZATIONS.items() if required==role)
+        direction=direction and role in ("diretor","diretora")
+    return {"p_func":actor["discord_id"],"p_cursos":courses,"p_direcao":direction}
 
 
 def identifier(value):
@@ -26,11 +41,13 @@ def identifier(value):
 def consult(repo,actor,offset=0,limit=20):
     if type(offset) is not int or not 0<=offset<=1000000 or type(limit) is not int or not 1<=limit<=50:
         raise ValueError("Página inválida.")
-    data=repo._request("rpc/hp_rh_notificacoes_cursos_consultar",payload={
-        **scope(actor),"p_offset":offset,"p_limite":limit})
+    permission=scope(actor,repo)
+    data=repo._request("rpc/hp_rh_notificacoes_cursos_consultar_v2",payload={
+        **permission,"p_offset":offset,"p_limite":limit})
     def invalid():raise RepositoryError("Não foi possível consultar as notificações.")
     if not isinstance(data,dict) or any(type(data.get(k)) is not int or data[k]<0 for k in COUNTS):invalid()
     if sum(data[k] for k in DESTINATIONS)!=data["total"] or data["pendentes_acao"]>data["total"]:invalid()
+    if (not permission["p_direcao"] and data["direcao"]) or (not permission["p_cursos"] and data["instrutor"]):invalid()
     rows=data.get("notificacoes")
     if not isinstance(rows,list) or len(rows)>limit or type(data.get("mais")) is not bool or data.get("proximo_offset")!=offset+limit:invalid()
     safe=[]
@@ -38,19 +55,25 @@ def consult(repo,actor,offset=0,limit=20):
     for r in rows:
         if (not isinstance(r,dict) or r.get("tipo") not in KINDS or r.get("destino") not in DESTINATIONS
                 or type(r.get("exige_acao")) is not bool
-                or any(not isinstance(r.get(k),str) for k in ("id","solicitacao_id","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","registrado_em"))):invalid()
+                or any(not isinstance(r.get(k),str) for k in ("id","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","registrado_em"))):invalid()
+        if r["destino"]=="instrutor" and r["curso_codigo"] not in permission["p_cursos"]:invalid()
+        if r["destino"]=="direcao" and not permission["p_direcao"]:invalid()
         try:
-            nid=identifier(r["id"]);sid=identifier(r["solicitacao_id"])
+            nid=identifier(r["id"])
+            sid=r.get("solicitacao_id"); fid=r.get("formacao_id")
+            if (sid is None)==(fid is None):invalid()
+            identifier(sid if sid is not None else fid)
+            if fid is not None and (r["exige_acao"] or r["destino"]=="instrutor" or r["tipo"] not in {"curso_aprovado","curso_certificado_emitido"}):invalid()
         except ValueError:invalid()
         if nid in seen:invalid()
         seen.add(nid)
-        safe.append({k:r.get(k) for k in ("id","solicitacao_id","tipo","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","horario_em","registrado_em","destino","exige_acao")})
+        safe.append({k:r.get(k) for k in ("id","solicitacao_id","formacao_id","tipo","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","horario_em","registrado_em","destino","exige_acao")})
     return {**{k:data[k] for k in COUNTS},"notificacoes":safe,
             "mais":data["mais"],"proximo_offset":data["proximo_offset"]}
 
 
 def acknowledge(repo,actor,value):
-    result=repo._request("rpc/hp_rh_notificacoes_cursos_ciente",payload={**scope(actor),"p_id":identifier(value)})
+    result=repo._request("rpc/hp_rh_notificacoes_cursos_ciente_v2",payload={**scope(actor,repo),"p_id":identifier(value)})
     if type(result) is not bool:raise RepositoryError("Não foi possível confirmar a leitura.")
     if not result:raise ValueError("Notificação indisponível ou aguardando uma ação.")
     return {"ok":True}

@@ -7,7 +7,7 @@ from supabase_repository import SupabaseRepository,RepositoryError
 PAGE=20
 PERSON_FIELDS=("nome","id_cidade","cargo","situacao","data_admissao","atualizado_em")
 SUMMARY_FIELDS=("cursos_concluidos","promocoes","advertencias","ausencias")
-HISTORY_FIELDS=("id","tipo_movimentacao","observacao","responsavel_nome","responsavel_cargo","registrado_em","cargo_anterior","cargo_destino","curso","situacao_discord")
+HISTORY_FIELDS=("id","tipo_movimentacao","observacao","responsavel_nome","responsavel_cargo","registrado_em","cargo_anterior","cargo_destino","curso","situacao_discord","data_conclusao","certificado_situacao","certificado_publicado_em")
 TECH_ROLES={"AdministrativoHP","FarmáciaHP","FarmaciaHP"}
 
 def plain(value):

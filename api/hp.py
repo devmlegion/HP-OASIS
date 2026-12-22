@@ -19,6 +19,8 @@ from specialty_fonts import signature_options as role_signature_options,course_f
 from rh_identity import synchronize as rh_synchronize, public_identity as rh_public_identity
 from rh_absences import absence_action
 from rh_courses import courses_action
+from rh_manual_certification import manual_action
+from rh_specializations import refresh_permissions
 from rh_records import record_action,staff_board
 from rh_movements import movement_action
 from rh_admissions import admissions_action
@@ -194,12 +196,16 @@ class handler(BaseHTTPRequestHandler):
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
+                if payload.get("action") in ("manual_certificate_lookup","manual_certificate_generate","manual_certificate_failure","manual_certificate_publish"):
+                    result=manual_action(payload,actor)
+                    if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
+                    return self.json(200,result)
                 if payload=={"action":"identity"}:
                     row=rh_synchronize(actor)
-                    return self.json(200,rh_public_identity(row,actor))
+                    return self.json(200,refresh_permissions(rh_public_identity(row,actor),SupabaseRepository()))
                 if payload.get("action") in ("absence_list","absence_register","absence_update","absence_publish"):
                     return self.json(200,absence_action(payload,actor))
-                if payload.get("action") in ("course_list","course_request","course_response","course_instructor_list","course_analyze","course_complete","course_certificate","course_publish"):
+                if payload.get("action") in ("course_list","course_request","course_response","course_instructor_list","course_analyze","course_complete","course_certificate","course_publish","specialization_designate","specialization_theory","specialization_practice","specialization_decide"):
                     result=courses_action(payload,actor)
                     if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
                     return self.json(200,result)
@@ -223,16 +229,13 @@ class handler(BaseHTTPRequestHandler):
                 second=payload.get("second",False)
                 if not isinstance(second,bool):raise ValueError("Segunda via inválida.")
                 if not isinstance(key,str):raise ValueError("Documento inválido.")
-                if key in COURSES or key in CLINICAL_TITLES:
+                if key in COURSES:
+                    raise PermissionError("Use a certificação com consulta de ID em Formação e Certificação.")
+                if key in CLINICAL_TITLES:
                     if second or set(payload)-{"key","second","values"}:raise ValueError("Emissão inválida.")
                     issued=datetime.now(TZ)
                     values=payload.get("values")
-                    if key in COURSES:
-                        values=validate_training(key,values,actor)
-                        if values["resultado"]=="REPROVADO":
-                            return self.json(200,send_training_failure(actor,key,values))
-                        pdf=render_certificate(key,values,actor)
-                    else:pdf=render_clinical(key,values,actor,issued)
+                    pdf=render_clinical(key,values,actor,issued)
                     ticket=make_ticket(config,actor,key,False,pdf,values,issued)
                     return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
                 if actor["access"]!="admin":raise PermissionError("Documento exclusivo do cargo AdministrativoHP.")

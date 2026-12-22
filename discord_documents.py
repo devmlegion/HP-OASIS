@@ -211,6 +211,8 @@ def webhook_url(channel):
 
 def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     channel,title,details=verify_ticket(config,actor,ticket,pdf)
+    if channel in ("AEROMEDICO","SOCORRISTA","GAM"):
+        raise PermissionError("Use a publicação vinculada à formação concluída.")
     url=components_url(webhook_url(channel))
     boundary="hp_"+secrets.token_hex(18)
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
