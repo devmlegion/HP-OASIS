@@ -108,6 +108,7 @@ def public_identity(row, actor):
                            "solicitar_cursos": active and professional,
                            "gestao_rh": active and role in MANAGERS,
                            "acompanhar_cursos": direction,
+                           "gerenciar_provas": direction,
                            "especializacoes_gestao": prepared_courses(role, direction) if active else [],
                            "especializacoes_aluno": student_courses(role) if active else [],
                            "instrutor_cursos": courses if active and professional else []}}

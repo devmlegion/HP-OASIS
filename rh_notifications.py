@@ -5,7 +5,7 @@ from rh_specializations import SPECIALIZATIONS
 
 KINDS={"curso_solicitado","curso_agendado","curso_reagendamento_proposto",
        "curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado",
-       "curso_recusado","curso_aprovado","curso_reprovado","curso_certificado_emitido"}
+       "curso_recusado","curso_aprovado","curso_reprovado","curso_certificado_emitido","especializacao_estagio_solicitado","especializacao_supervisor_designado","especializacao_estagio_aceito","especializacao_laudo_enviado"}
 DESTINATIONS={"aluno","instrutor","direcao"}
 COUNTS=("total","aluno","instrutor","direcao","pendentes_acao")
 

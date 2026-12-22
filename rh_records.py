@@ -87,7 +87,10 @@ def record_action(payload,actor,repo=None):
     result=repo._request("rpc/hp_rh_agrupada_consultar_ficha",payload={
         "p_solicitante":actor["discord_id"],"p_id_cidade":target,
         "p_offset":offset,"p_limite":PAGE})
-    return normalize(result,target or identity["id_cidade"],offset)
+    record=normalize(result,target or identity["id_cidade"],offset)
+    if identity["permissoes"].get("acompanhar_cursos") is True:
+        record["laudos_restritos"]=True
+    return record
 
 def staff_board(payload,actor,repo=None):
     if payload.get("action")!="staff_board" or set(payload)-{"action","busca","cargo","situacao","offset"}:

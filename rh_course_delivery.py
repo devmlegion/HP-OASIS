@@ -21,7 +21,10 @@ def publish(row, payload, opener=urlopen, url=None, pdf=None):
     headers={"Content-Type":"application/json","User-Agent":"HP-OASIS-RP/1.0"}
     data=json.dumps(payload,ensure_ascii=False).encode()
     if pdf is not None:
-        filename={"aeromedico":"certificado-aeromedico.pdf","socorrista":"certificado-socorrista.pdf","gam":"certificado-gam.pdf"}[row["curso_codigo"]]
+        code=row["curso_codigo"]
+        if code not in ("aeromedico","socorrista","gam","psicologia","obstetricia","pediatria","cirurgia","anestesiologia"):
+            raise DeliveryError("Curso inválido.")
+        filename="certificado-"+code+".pdf"
         payload={**payload,"attachments":[{"id":0,"filename":filename}]}
         boundary="hp_"+secrets.token_hex(16)
         headers["Content-Type"]="multipart/form-data; boundary="+boundary

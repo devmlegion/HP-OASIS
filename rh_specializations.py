@@ -44,152 +44,322 @@ def assessment_result(correct=None, practical="pendente", report=None):
 def assessment_policy():
     return {"questoes":QUESTION_COUNT,"minimo_acertos":MIN_CORRECT,"limite_laudo":MAX_REPORT}
 
-def valid_theory_url(value):
-    from urllib.parse import urlsplit
-    if not isinstance(value,str) or not value.strip() or any(c.isspace() for c in value):
-        return False
+from pathlib import Path
+from uuid import UUID
+import re
+
+ASSETS = Path(__file__).resolve().parent / "assets" / "pdf"
+MAX_PDF = 8 * 1024 * 1024
+
+def guide_path(code):
+    if code not in SPECIALIZATIONS:
+        raise ValueError("Especialização inválida.")
+    return ASSETS / "estudos" / (code + ".pdf")
+
+def pdf_ready(path, pages=1):
     try:
-        parts=urlsplit(value)
-        return bool(parts.scheme=="https" and parts.hostname and not parts.username and not parts.password)
-    except ValueError:
+        import fitz
+        if not path.is_file() or not 0 < path.stat().st_size <= MAX_PDF:
+            return False
+        with fitz.open(path) as doc:
+            return doc.is_pdf and not doc.needs_pass and len(doc)==pages
+    except (OSError, ValueError, RuntimeError, ImportError):
         return False
 
+def assets_ready(code):
+    from training_documents import specialization_template_ready
+    return pdf_ready(guide_path(code)) and specialization_template_ready(SPECIALIZATIONS[code][1])
+
+def valid_uuid(value):
+    try: return isinstance(value,str) and bool(UUID(value))
+    except (ValueError, TypeError): return False
 
 def availability(repo, options):
-    """Use the database as the authority. No URL or activation is written."""
-    if not options:
-        return []
     from supabase_repository import RepositoryError
-    codes = {o["codigo"] for o in options}
-    query = "in.(" + ",".join(sorted(codes)) + ")"
-    courses = repo._request("rh_cursos", {"codigo":query,"select":"codigo,ativo"})
-    config = repo._request("rh_especializacoes_config", {"curso_codigo":query,
-        "select":"curso_codigo,cargo_especialista,url_prova_teorica,total_questoes,minimo_acertos"})
-    if not isinstance(courses,list) or not isinstance(config,list):
+    from training_documents import SPECIALIZATION_FONTS
+    if not options: return []
+    codes={o["codigo"] for o in options}
+    query="in.("+",".join(sorted(codes))+")"
+    courses=repo._request("rh_cursos",{"codigo":query,"select":"codigo,ativo"})
+    configs=repo._request("rh_especializacoes_config",{"curso_codigo":query,
+        "select":"curso_codigo,cargo_especialista,prova_atual_id,total_questoes,minimo_acertos,certificado_liberado,fontes_certificado"})
+    if not isinstance(courses,list) or not isinstance(configs,list):
         raise RepositoryError("Não foi possível consultar as especializações.")
-    if any(r.get("codigo") not in codes for r in courses) or any(r.get("curso_codigo") not in codes for r in config):
+    if any(r.get("codigo") not in codes for r in courses) or any(r.get("curso_codigo") not in codes for r in configs):
         raise RepositoryError("Configuração de especialização divergente.")
-    active = {r["codigo"] for r in courses if r.get("ativo") is True}
-    ready = {r["curso_codigo"] for r in config if valid_theory_url(r.get("url_prova_teorica"))
-             and r.get("cargo_especialista")==SPECIALIZATIONS[r["curso_codigo"]][2]
-             and r.get("total_questoes")==QUESTION_COUNT and r.get("minimo_acertos")==MIN_CORRECT}
-    return [{**o,"disponivel":o["codigo"] in active & ready,
-             "situacao":"disponivel" if o["codigo"] in active & ready else "em_breve"} for o in options]
-
+    active={r["codigo"] for r in courses if r.get("ativo") is True}
+    ready={r["curso_codigo"] for r in configs if r["curso_codigo"] in active
+           and valid_uuid(r.get("prova_atual_id"))
+           and r.get("cargo_especialista")==SPECIALIZATIONS[r["curso_codigo"]][2]
+           and r.get("total_questoes")==QUESTION_COUNT and r.get("minimo_acertos")==MIN_CORRECT
+           and r.get("certificado_liberado") is True
+           and isinstance(r.get("fontes_certificado"),list) and bool(r["fontes_certificado"])
+           and all(isinstance(f,str) and f in SPECIALIZATION_FONTS for f in r["fontes_certificado"])
+           and assets_ready(r["curso_codigo"])}
+    return [{**o,"disponivel":o["codigo"] in ready,
+             "situacao":"disponivel" if o["codigo"] in ready else "em_breve"} for o in options]
 
 def refresh_permissions(identity, repo):
-    perms=identity["permissoes"]
     from supabase_repository import RepositoryError
-    # If configuration cannot be read, preserve operational services and fail closed.
+    perms=identity["permissoes"]
     for key in ("especializacoes_aluno","especializacoes_gestao"):
-        try:perms[key]=availability(repo,perms.get(key,[]))
-        except RepositoryError:perms[key]=[{**c,"disponivel":False,"situacao":"em_breve"} for c in perms.get(key,[])]
+        try: perms[key]=availability(repo,perms.get(key,[]))
+        except RepositoryError: perms[key]=[{**c,"disponivel":False,"situacao":"em_breve"} for c in perms.get(key,[])]
     return identity
 
+SAFE_EVALUATION="solicitacao_id,curso_codigo,fluxo_versao,avaliador_pratico_discord_id,designado_por_discord_id,decidido_por_discord_id,prova_id,acertos_teoricos,teorica_registrada_em,resultado_pratico,pratica_registrada_em,resultado_calculado,decisao_direcao,decidido_em,estagio_solicitado_em,estagio_aceito_em,consultas_realizadas"
 
-def evaluation(repo, sid, code):
+def evaluation(repo,sid,code):
     from supabase_repository import RepositoryError
-    rows=repo._request("rh_especializacoes_avaliacoes",{
-        "solicitacao_id":"eq."+sid,"curso_codigo":"eq."+code,"select":
-        "solicitacao_id,curso_codigo,avaliador_teorico_discord_id,avaliador_pratico_discord_id,"
-        "designado_por_discord_id,acertos_teoricos,teorica_registrada_em,resultado_pratico,"
-        "laudo_pratico,pratica_registrada_em,resultado_calculado,decisao_direcao,parecer_direcao,"
-        "decidido_em,decidido_por_discord_id","limit":2})
+    rows=repo._request("rh_especializacoes_avaliacoes",{"solicitacao_id":"eq."+sid,
+        "curso_codigo":"eq."+code,"select":SAFE_EVALUATION,"limit":2})
     if not isinstance(rows,list) or len(rows)>1 or any(
         r.get("solicitacao_id")!=sid or r.get("curso_codigo")!=code for r in rows):
         raise RepositoryError("Não foi possível confirmar as avaliações.")
     return rows[0] if rows else None
 
-
 def assessment_view(repo,row,identity,actor,current):
-    from datetime import datetime
-    perms=identity["permissoes"]
-    uid=actor["discord_id"]
-    code=row["curso_codigo"]
+    perms=identity["permissoes"];uid=actor["discord_id"];code=row["curso_codigo"]
     own=row["funcionario_discord_id"]==uid
-    direction=perms.get("acompanhar_cursos") and not own
-    visible=next((c for c in perms.get("especializacoes_gestao",[]) if c["codigo"]==code),None)
-    a=evaluation(repo,row["id"],code)
-    scheduled=row.get("agendado_em")
-    can=bool(visible and visible["disponivel"] and not own and row["situacao"]=="agendado" and scheduled)
-    started=can and datetime.fromisoformat(scheduled.replace("Z","+00:00"))<=current
-    pending=a and a.get("decisao_direcao")=="pendente"
-    complete=bool(a and a.get("resultado_calculado") in ("aprovado","reprovado")
-                  and a.get("teorica_registrada_em") and a.get("pratica_registrada_em"))
-    # Never expose raw Discord identifiers to the browser.
-    public={k:a.get(k) for k in ("acertos_teoricos","resultado_pratico","laudo_pratico",
-             "resultado_calculado","decisao_direcao","parecer_direcao",
-             "teorica_registrada_em","pratica_registrada_em","decidido_em")} if a else {}
-    if own:
-        # Student sees scores and statuses, not the internal practical/direction report.
-        public.pop("laudo_pratico",None)
-        if public.get("decisao_direcao")=="pendente":public.pop("parecer_direcao",None)
-    if started and pending and a["avaliador_teorico_discord_id"]==uid:
-        config=repo._request("rh_especializacoes_config",{"curso_codigo":"eq."+code,"select":"curso_codigo,url_prova_teorica","limit":1})
-        if isinstance(config,list) and len(config)==1 and config[0].get("curso_codigo")==code:
-            url=config[0].get("url_prova_teorica")
-            if valid_theory_url(url):public["url_prova_teorica"]=url
-    return {**public,"designada":bool(a),"pode_designar":bool(can and direction and not a and row.get("instrutor_discord_id")),
-            "pode_teorica":bool(started and pending and a["avaliador_teorico_discord_id"]==uid),
-            "pode_pratica":bool(started and pending and a["avaliador_pratico_discord_id"]==uid and row.get("instrutor_discord_id")==uid),
-            "pode_decidir":bool(started and pending and direction and complete)}
+    direction=bool(perms.get("acompanhar_cursos"))
+    student=own and any(c["codigo"]==code for c in perms.get("especializacoes_aluno",[]))
+    specialist=not own and any(c["codigo"]==code for c in perms.get("especializacoes_gestao",[]))
+    if not (own or direction or specialist): return {}
+    a=evaluation(repo,row["id"],code) or {}
+    v2=a.get("fluxo_versao")==2
+    pending=a.get("decisao_direcao")=="pendente"
+    scheduled=row["situacao"]=="agendado" and bool(row.get("agendado_em"))
+    live=v2 and pending and scheduled
+    theory=bool(a.get("teorica_registrada_em"))
+    asked=bool(a.get("estagio_solicitado_em"))
+    assigned=bool(a.get("avaliador_pratico_discord_id"))
+    accepted=bool(a.get("estagio_aceito_em"))
+    report=bool(a.get("pratica_registrada_em"))
+    supervisor=specialist and a.get("avaliador_pratico_discord_id")==uid
+    count=a.get("consultas_realizadas",0)
+    result={"fluxo_versao":a.get("fluxo_versao"),"teorica_concluida":theory,"estagio_solicitado":asked,
+            "supervisor_designado":assigned,"supervisor_responsavel":bool(supervisor),"estagio_aceito":accepted,"laudo_enviado":report,
+            "consultas_realizadas":count,"decisao_direcao":a.get("decisao_direcao"),"decidido_em":a.get("decidido_em"),
+            "pode_guia":bool(student and v2 and pdf_ready(guide_path(code))),
+            "pode_teorica":bool(student and live and not theory),
+            "pode_solicitar_estagio":bool(student and live and theory and not asked),
+            "pode_designar":bool(direction and not own and live and asked and not assigned),
+            "pode_aceitar_estagio":bool(supervisor and live and assigned and not accepted),
+            "pode_registrar_consulta":bool(supervisor and live and accepted and not report and count<5),
+            "pode_enviar_laudo":bool(supervisor and live and accepted and not report and count==5),
+            "pode_ver_laudos":bool(direction and v2 and report),
+            "pode_decidir":bool(direction and not own and live and report and theory and count==5)}
+    if student or direction: result["acertos_teoricos"]=a.get("acertos_teoricos")
+    if direction: result["resultado_calculado"]=a.get("resultado_calculado")
+    return result
 
+SPECIALIZATION_FIELDS={name:{"action","id",*fields} for name,fields in {
+    "specialization_guide":(), "specialization_theory_open":(), "specialization_theory_submit":("respostas",),
+    "specialization_stage_request":(), "specialization_supervisors":(), "specialization_designate":("id_cidade",),
+    "specialization_stage_accept":(), "specialization_stage_consult":("chave",),
+    "specialization_stage_report":("resultado","laudo"), "specialization_decide":("decisao","parecer"),
+    "specialization_laudos":(), "specialization_certificate_generate":("fonte",),
+    "specialization_certificate_download":(), "specialization_certificate_publish":()}.items()}
+
+REPORT_FIELDS=("solicitacao_id","curso_codigo","funcionario_nome","funcionario_id_cidade","acertos_teoricos",
+    "consultas_realizadas","resultado_pratico","resultado_calculado","supervisor_nome","laudo_supervisor",
+    "laudo_enviado_em","designado_por_nome","decisao_direcao","parecer_direcao","decidido_por_nome","decidido_em")
+
+def theory_response(result):
+    from supabase_repository import RepositoryError
+    if isinstance(result,dict) and result.get("total_questoes")==10 and result.get("minimo_acertos")==6:
+        if result.get("situacao")=="concluida" and type(result.get("acertos")) is int and 0<=result["acertos"]<=10 and result.get("aprovado") is (result["acertos"]>=6):
+            return {k:result[k] for k in ("situacao","acertos","aprovado","total_questoes","minimo_acertos")}
+        if result.get("situacao")=="disponivel":
+            qs=result.get("questoes")
+            if isinstance(qs,list) and len(qs)==10 and all(isinstance(q,dict) and q.get("numero")==i and isinstance(q.get("enunciado"),str) and isinstance(q.get("alternativas"),list) and len(q["alternativas"])==4 and all(isinstance(x,str) for x in q["alternativas"]) for i,q in enumerate(qs,1)):
+                return {"situacao":"disponivel","total_questoes":10,"minimo_acertos":6,
+                    "questoes":[{k:q[k] for k in ("numero","enunciado","alternativas")} for q in qs]}
+    raise RepositoryError("Prova não confirmada.")
+
+SPECIALIZATION_FIELDS["specialization_record_list"]={"action","id_cidade","offset"}
+
+# Question-bank operations never use the student RPC or expose answer keys
+# through the general identity/course catalog.
+SPECIALIZATION_FIELDS.update({
+    "specialization_exam_catalog":{"action"},
+    "specialization_exam_get":{"action","curso"},
+    "specialization_exam_save":{"action","curso","base_id","questoes"},
+})
+
+def normalize_exam_questions(questions):
+    if not isinstance(questions,list) or len(questions)!=QUESTION_COUNT:
+        raise ValueError("A prova deve conter dez questões.")
+    def checked_text(value,limit):
+        if not isinstance(value,str) or not 1<=len(value.strip())<=limit or "\x00" in value:
+            raise ValueError("Preencha todos os campos dentro dos limites informados.")
+        return value.strip()
+    result=[]; used=set()
+    for q in questions:
+        if not isinstance(q,dict) or set(q)!={"enunciado","alternativas","correta"}:
+            raise ValueError("Questão inválida.")
+        label=checked_text(q["enunciado"],500)
+        if label.lower() in used:
+            raise ValueError("As dez perguntas devem ser distintas.")
+        used.add(label.lower())
+        if not isinstance(q["alternativas"],list) or len(q["alternativas"])!=4:
+            raise ValueError("Informe quatro alternativas por questão.")
+        options=[checked_text(x,250) for x in q["alternativas"]]
+        if len({x.lower() for x in options})!=4:
+            raise ValueError("As alternativas de cada questão devem ser diferentes.")
+        if type(q["correta"]) is not int or not 1<=q["correta"]<=4:
+            raise ValueError("Selecione uma alternativa correta por questão.")
+        result.append({"enunciado":label,"alternativas":options,"correta":q["correta"]})
+    return result
+
+def exam_management(payload,actor,identity,repo):
+    from supabase_repository import RepositoryError
+    perms=identity["permissoes"]
+    if perms.get("gerenciar_provas") is not True or perms.get("acompanhar_cursos") is not True or identity.get("situacao") not in ("ativo","ausente"):
+        raise PermissionError("Gerenciamento de provas exclusivo da Direção.")
+    action=payload["action"]
+    if action=="specialization_exam_catalog":
+        rows=repo._request("rh_especializacoes_config",{
+            "curso_codigo":"in.("+",".join(sorted(SPECIALIZATIONS))+")",
+            "select":"curso_codigo,prova_atual_id"})
+        if not isinstance(rows,list) or any(not isinstance(r,dict) or r.get("curso_codigo") not in SPECIALIZATIONS or (r.get("prova_atual_id") is not None and not valid_uuid(r["prova_atual_id"])) for r in rows):
+            raise RepositoryError("Não foi possível consultar as provas.")
+        indexed={r["curso_codigo"]:r for r in rows}
+        if len(indexed)!=len(rows) or set(indexed)!=set(SPECIALIZATIONS):
+            raise RepositoryError("Configuração das provas incompleta.")
+        return {"cursos":[{"codigo":code,"nome":SPECIALIZATIONS[code][0],"prova_cadastrada":indexed[code]["prova_atual_id"] is not None} for code in sorted(indexed)]}
+    code=payload.get("curso")
+    if not isinstance(code,str) or code not in SPECIALIZATIONS:
+        raise ValueError("Especialização inválida.")
+    saving=action=="specialization_exam_save"
+    base=payload.get("base_id")
+    if saving and base is not None and not valid_uuid(base):
+        raise ValueError("Versão da prova inválida.")
+    questions=normalize_exam_questions(payload.get("questoes")) if saving else None
+    response=repo._request("rpc/hp_rh_especializacao_gerenciar_prova",payload={
+        "p_direcao":actor["discord_id"],"p_curso_codigo":code,
+        "p_acao":"salvar" if saving else "consultar","p_base_id":base if saving else None,
+        "p_questoes":questions})
+    if not isinstance(response,dict) or response.get("curso_codigo")!=code or type(response.get("curso_ativo")) is not bool:
+        raise RepositoryError("Prova não confirmada.")
+    pid=response.get("prova_id"); version=response.get("versao"); stamp=response.get("registrado_em")
+    if pid is None:
+        if saving or version is not None or stamp is not None or response.get("questoes")!=[]:
+            raise RepositoryError("Prova não confirmada.")
+        clean=[]
+    else:
+        if not valid_uuid(pid) or type(version) is not int or version<1 or not isinstance(stamp,str) or not stamp:
+            raise RepositoryError("Versão da prova não confirmada.")
+        try: clean=normalize_exam_questions(response.get("questoes"))
+        except ValueError: raise RepositoryError("Questões da prova não confirmadas.") from None
+        if saving and clean!=questions:
+            raise RepositoryError("Conteúdo salvo divergente. Reabra a prova.")
+    return {"curso_codigo":code,"curso_nome":SPECIALIZATIONS[code][0],
+            "curso_ativo":response["curso_ativo"],"prova_id":pid,"versao":version,
+            "registrado_em":stamp,"questoes":clean}
+
+
+def record_list(payload,identity,repo):
+    from supabase_repository import RepositoryError
+    if identity["permissoes"].get("acompanhar_cursos") is not True:
+        raise PermissionError("Laudos reservados à Direção.")
+    city=payload.get("id_cidade");offset=payload.get("offset")
+    if not isinstance(city,str) or not re.fullmatch(r"[0-9]{1,30}",city) or type(offset) is not int or not 0<=offset<=1000000:
+        raise ValueError("Consulta inválida.")
+    people=repo._request("rh_funcionarios",{"id_cidade":"eq."+city,"select":"discord_id,id_cidade","limit":2})
+    if not isinstance(people,list) or len(people)!=1 or people[0].get("id_cidade")!=city:
+        raise RepositoryError("Funcionário não localizado.")
+    uid=people[0]["discord_id"]
+    rows=repo._request("rh_especializacoes_avaliacoes",{
+        "select":"solicitacao_id,curso_codigo,pratica_registrada_em,decisao_direcao,rh_solicitacoes_cursos!inner(funcionario_discord_id)",
+        "rh_solicitacoes_cursos.funcionario_discord_id":"eq."+uid,
+        "fluxo_versao":"eq.2","pratica_registrada_em":"not.is.null",
+        "order":"pratica_registrada_em.desc,solicitacao_id.desc","offset":offset,"limit":21})
+    if not isinstance(rows,list) or len(rows)>21 or any(
+        r.get("rh_solicitacoes_cursos",{}).get("funcionario_discord_id")!=uid or not valid_uuid(r.get("solicitacao_id")) or r.get("curso_codigo") not in SPECIALIZATIONS for r in rows):
+        raise RepositoryError("Laudos não confirmados.")
+    return {"rows":[{**{k:r.get(k) for k in ("solicitacao_id","curso_codigo","pratica_registrada_em","decisao_direcao")},
+        "curso":SPECIALIZATIONS[r["curso_codigo"]][0]} for r in rows[:20]],
+        "next_offset":offset+20 if len(rows)>20 else None}
 
 def mutate(payload, actor, identity, repo, current):
-    # All mutations go through the already tested transactional RPCs.
-    from rh_courses import identifier, SELECT, public_course, notify
+    from rh_courses import identifier, SELECT, notify
     from supabase_repository import RepositoryError
-    uid=actor["discord_id"]
-    action=payload.get("action")
-    fields={"specialization_designate":{"action","id","id_cidade"},
-            "specialization_theory":{"action","id","acertos"},
-            "specialization_practice":{"action","id","resultado","laudo"},
-            "specialization_decide":{"action","id","decisao","parecer"}}
-    if action not in fields or set(payload)!=fields[action]:
+    action=payload.get("action");uid=actor["discord_id"]
+    if action not in SPECIALIZATION_FIELDS or set(payload)!=SPECIALIZATION_FIELDS[action]:
         raise ValueError("Operação de especialização inválida.")
+    if action=="specialization_record_list":return record_list(payload,identity,repo)
+    if action.startswith("specialization_exam_"):return exam_management(payload,actor,identity,repo)
     sid=identifier(payload.get("id"))
     rows=repo._request("rh_solicitacoes_cursos",{"id":"eq."+sid,"select":SELECT,"limit":1})
     if not isinstance(rows,list) or len(rows)!=1 or rows[0].get("id")!=sid or rows[0].get("curso_codigo") not in SPECIALIZATIONS:
         raise PermissionError("Especialização não autorizada.")
-    row=rows[0];code=row["curso_codigo"]
-    if not any(c["codigo"]==code for c in identity["permissoes"].get("especializacoes_gestao",[])):
-        raise PermissionError("Especialidade não autorizada.")
+    row=rows[0]; code=row["curso_codigo"];perms=identity["permissoes"]
+    own=row["funcionario_discord_id"]==uid
+    student=own and any(c["codigo"]==code for c in perms.get("especializacoes_aluno",[]))
+    direction=perms.get("acompanhar_cursos") is True
+    specialist=not own and any(c["codigo"]==code for c in perms.get("especializacoes_gestao",[]))
+    if action.startswith("specialization_certificate_"):
+        from rh_specialization_certificates import action as certificate_action
+        return certificate_action(payload,actor,identity,repo,row,assessment_view(repo,row,identity,actor,current))
+    if not (student or direction or specialist):raise PermissionError("Especialização não autorizada.")
     view=assessment_view(repo,row,identity,actor,current)
+    if view.get("fluxo_versao")!=2:raise PermissionError("Solicitação não pertence ao novo fluxo.")
     args={"p_solicitacao_id":sid}
-    if action=="specialization_designate":
-        city=payload["id_cidade"]
-        import re
-        if not view["pode_designar"]:raise PermissionError("Designação não autorizada.")
-        if not isinstance(city,str) or not re.fullmatch(r"[0-9]{1,30}",city):raise ValueError("Informe um ID válido.")
-        rpc="hp_rh_especializacao_designar_avaliador";args.update(p_responsavel=uid,p_id_cidade=city)
-    elif action=="specialization_theory":
-        if not view["pode_teorica"]:raise PermissionError("Avaliação teórica não autorizada.")
-        correct=payload["acertos"]
-        if type(correct) is not int or not 0<=correct<=QUESTION_COUNT:raise ValueError("Informe acertos entre 0 e 10.")
-        rpc="hp_rh_especializacao_registrar_avaliacao";args.update(p_avaliador=uid,p_etapa="teorica",p_acertos=correct)
-    elif action=="specialization_practice":
-        if not view["pode_pratica"]:raise PermissionError("Avaliação prática não autorizada.")
-        result,report=payload["resultado"],payload["laudo"]
-        assessment_result(None,result,report)
-        rpc="hp_rh_especializacao_registrar_avaliacao";args.update(p_avaliador=uid,p_etapa="pratica",p_resultado_pratico=result,p_laudo=report)
+    def require(ok):
+        if not ok:raise PermissionError("Operação não autorizada.")
+    def call(name,**kw):
+        return repo._request("rpc/hp_rh_especializacao_"+name,payload={**args,**kw})
+    if action=="specialization_guide":
+        require(view.get("pode_guia"))
+        return guide_path(code).read_bytes()
+    if action in ("specialization_theory_open","specialization_theory_submit"):
+        require(student)
+        answers=payload.get("respostas")
+        if action.endswith("submit") and (not isinstance(answers,list) or len(answers)!=10 or any(type(x) is not int or not 1<=x<=4 for x in answers)):
+            raise ValueError("Responda às dez questões.")
+        return theory_response(call("prova",p_aluno=uid,p_respostas=answers))
+    if action=="specialization_supervisors":
+        require(direction and not own and view.get("pode_designar"))
+        result=call("supervisores",p_direcao=uid)
+        if not isinstance(result,list) or any(not isinstance(r,dict) or not isinstance(r.get("id_cidade"),str) or not isinstance(r.get("nome"),str) for r in result):
+            raise RepositoryError("Não foi possível consultar supervisores.")
+        return {"supervisores":[{k:r[k] for k in ("id_cidade","nome")} for r in result]}
+    if action=="specialization_laudos":
+        require(direction and view.get("pode_ver_laudos"))
+        result=call("laudos",p_direcao=uid)
+        if not isinstance(result,dict) or result.get("solicitacao_id")!=sid or result.get("curso_codigo")!=code:
+            raise RepositoryError("Laudo não confirmado.")
+        return {k:result.get(k) for k in REPORT_FIELDS}
+    if action in ("specialization_stage_request","specialization_designate","specialization_stage_accept"):
+        stage={"specialization_stage_request":"solicitar","specialization_designate":"designar","specialization_stage_accept":"aceitar"}[action]
+        city=payload.get("id_cidade")
+        require(student if stage=="solicitar" else direction and not own if stage=="designar" else view.get("supervisor_responsavel"))
+        if stage=="designar" and (not isinstance(city,str) or not re.fullmatch(r"[0-9]{1,30}",city)):raise ValueError("Supervisor inválido.")
+        result=call("estagio",p_responsavel=uid,p_acao=stage,p_id_cidade=city)
+        message={"solicitar":"Estágio solicitado.","designar":"Supervisor designado.","aceitar":"Acompanhamento aceito."}[stage]
+    elif action in ("specialization_stage_consult","specialization_stage_report"):
+        require(view.get("supervisor_responsavel"))
+        consult=action.endswith("consult")
+        key=identifier(payload["chave"]) if consult else None
+        state=payload.get("resultado");report=payload.get("laudo")
+        if not consult and (state not in ("aprovado","reprovado") or not isinstance(report,str) or not report.strip() or len(report)>MAX_REPORT):
+            raise ValueError("Informe o resultado e o laudo de até 2000 caracteres.")
+        result=call("supervisao",p_supervisor=uid,p_acao="registrar_consulta" if consult else "enviar_laudo",p_chave=key,p_resultado=state,p_laudo=report)
+        message="Consulta registrada." if consult else "Laudo enviado à Direção. Não poderá ser alterado."
     else:
-        if not view["pode_decidir"]:raise PermissionError("Decisão não autorizada.")
-        decision,report=payload["decisao"],payload["parecer"]
-        if decision not in ("aprovado","reprovado") or not isinstance(report,str) or len(report)>MAX_REPORT or (decision=="reprovado" and not report.strip()):
-            raise ValueError("Decisão ou parecer inválido.")
-        if decision=="aprovado" and view["resultado_calculado"]!="aprovado":raise ValueError("Aluno não atingiu os critérios.")
-        rpc="hp_rh_especializacao_decidir";args.update(p_responsavel=uid,p_decisao=decision,p_parecer=report)
-    result=repo._request("rpc/"+rpc,payload=args)
-    if isinstance(result,list):result=result[0] if len(result)==1 else None
-    if not isinstance(result,dict) or result.get("solicitacao_id")!=sid or result.get("curso_codigo")!=code:
-        raise RepositoryError("Operação não confirmada. Atualize a solicitação.")
-    msg="Avaliação registrada."
-    if action=="specialization_designate":msg="Avaliadores designados."
-    if action=="specialization_decide":
-        if result.get("decisao_direcao")!=decision:raise RepositoryError("Decisão não confirmada.")
+        require(direction and not own)
+        decision=payload["decisao"];report=payload["parecer"]
+        if decision not in ("aprovado","reprovado") or not isinstance(report,str) or not report.strip() or len(report)>MAX_REPORT:
+            raise ValueError("Informe o parecer final de até 2000 caracteres.")
+        result=call("decidir_v2",p_responsavel=uid,p_decisao=decision,p_parecer=report)
+        if not isinstance(result,dict) or result.get("solicitacao_id")!=sid or result.get("decisao_direcao")!=decision:
+            raise RepositoryError("Decisão não confirmada.")
         saved=repo._request("rh_solicitacoes_cursos",{"id":"eq."+sid,"select":SELECT,"limit":1})
         if not isinstance(saved,list) or len(saved)!=1 or saved[0].get("id")!=sid or saved[0].get("situacao")!=decision:
-            raise RepositoryError("Decisão registrada; atualize para conferir a solicitação.")
+            raise RepositoryError("Decisão registrada; atualize a solicitação.")
         _,delivery=notify(repo,saved[0],actor)
         return {"ok":True,"message":"Decisão registrada. "+delivery}
-    return {"ok":True,"message":msg}
+    if not isinstance(result,dict) or result.get("solicitacao_id")!=sid:
+        raise RepositoryError("Operação não confirmada. Atualize a solicitação.")
+    return {"ok":True,"message":message}

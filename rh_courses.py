@@ -5,7 +5,7 @@ from uuid import UUID
 import re
 
 from rh_identity import synchronize,public_identity
-from rh_specializations import (assessment_policy, SPECIALIZATIONS, refresh_permissions, assessment_view, mutate)
+from rh_specializations import (assessment_policy, SPECIALIZATIONS, refresh_permissions, assessment_view, mutate, SPECIALIZATION_FIELDS)
 from supabase_repository import SupabaseRepository,RepositoryError
 from discord_documents import _plain_text,webhook_url,DeliveryError,DOCUMENT_COLOR,document_components,message_content
 from rh_course_delivery import deliver,publish,deliver_certificate
@@ -308,16 +308,18 @@ def course_view(row,current,actor,identity,repo,instructor=False,can_instruct=Tr
                 for c in identity["permissoes"]["especializacoes_aluno"]):
             result["pode_aceitar"]=False
         result["avaliacao"]=assessment_view(repo,row,identity,actor,current)
-        # Pending certification is visible; no unapproved template or font is used.
+        if result["avaliacao"].get("teorica_concluida"):
+            result.update(pode_cancelar=False,pode_reagendar=False,pode_recusar=False,pode_responder=False)
+        from rh_specialization_certificates import view as certificate_view
+        if not result.get("regularizada"):
+            result["certificacao_especializacao"]=certificate_view(repo,row,actor,identity,result["avaliacao"])
+        # The operational issuer remains unavailable for specialties.
         result["pode_emitir"]=False
         result["pode_publicar_certificado"]=False
     return result
 
 def courses_action(payload,actor,repo=None,current=None):
-    allowed={"specialization_designate":{"action","id","id_cidade"},
-        "specialization_theory":{"action","id","acertos"},
-        "specialization_practice":{"action","id","resultado","laudo"},
-        "specialization_decide":{"action","id","decisao","parecer"},"course_list":{"action","offset","id"},"course_request":{"action","curso","pretendido","chave"},
+    allowed={**SPECIALIZATION_FIELDS,"course_list":{"action","offset","id"},"course_request":{"action","curso","pretendido","chave"},
         "course_response":{"action","id","acao"},
         "course_publish":{"action","id","destino"},
         "course_certificate":{"action","id","fonte"},
@@ -329,7 +331,7 @@ def courses_action(payload,actor,repo=None,current=None):
         raise ValueError("Operação de curso inválida.")
     repo=repo or SupabaseRepository()
     identity=public_identity(synchronize(actor,repo),actor)
-    if action not in ("course_certificate","course_complete") and not (action=="course_instructor_list" and payload.get("grupo","formacao")=="formacao"):
+    if not action.startswith("specialization_exam_") and action not in ("course_certificate","course_complete") and not (action=="course_instructor_list" and payload.get("grupo","formacao")=="formacao"):
         identity=refresh_permissions(identity,repo)
     current=current or datetime.now(TZ)
     if action.startswith("specialization_"):return mutate(payload,actor,identity,repo,current)

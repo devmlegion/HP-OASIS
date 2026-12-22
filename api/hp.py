@@ -20,7 +20,7 @@ from rh_identity import synchronize as rh_synchronize, public_identity as rh_pub
 from rh_absences import absence_action
 from rh_courses import courses_action
 from rh_manual_certification import manual_action
-from rh_specializations import refresh_permissions
+from rh_specializations import refresh_permissions, SPECIALIZATION_FIELDS
 from rh_records import record_action,staff_board
 from rh_movements import movement_action
 from rh_admissions import admissions_action
@@ -205,7 +205,7 @@ class handler(BaseHTTPRequestHandler):
                     return self.json(200,refresh_permissions(rh_public_identity(row,actor),SupabaseRepository()))
                 if payload.get("action") in ("absence_list","absence_register","absence_update","absence_publish"):
                     return self.json(200,absence_action(payload,actor))
-                if payload.get("action") in ("course_list","course_request","course_response","course_instructor_list","course_analyze","course_complete","course_certificate","course_publish","specialization_designate","specialization_theory","specialization_practice","specialization_decide"):
+                if payload.get("action") in ("course_list","course_request","course_response","course_instructor_list","course_analyze","course_complete","course_certificate","course_publish") or payload.get("action") in tuple(SPECIALIZATION_FIELDS):
                     result=courses_action(payload,actor)
                     if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
                     return self.json(200,result)
