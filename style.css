@@ -1951,3 +1951,9 @@ body::before { opacity: .025; }
 
 .rh-blue{color:#75b6ff}
 :root[data-theme="light"] .rh-blue{color:#2167b3}
+
+/* Confidential notes: only the new fields, not existing document forms. */
+#hpInternalReport,.hp-document-control details{padding:12px;border:1px solid var(--border);border-radius:9px;}
+#hpInternalReport summary,.hp-document-control details summary{cursor:pointer;font-weight:700;}
+#hpInternalReport textarea,.hp-document-control textarea{width:100%;resize:vertical;min-height:90px;padding:9px 11px;margin:6px 0;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;}
+#hpInternalReport p,.hp-document-control [role="status"]{font-size:12px;color:var(--muted);margin:10px 0;}

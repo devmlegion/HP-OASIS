@@ -6,7 +6,7 @@ import json,sys,re
 
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
-from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESSION_COOKIE,STATE_COOKIE
+from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESSION_COOKIE,STATE_COOKIE,unseal
 from render_document import render_document,TZ,STYLES,SECOND,MAPS
 from datetime import datetime
 from history_service import history_action
@@ -19,7 +19,8 @@ from specialty_fonts import signature_options as role_signature_options,course_f
 from rh_identity import synchronize as rh_synchronize, public_identity as rh_public_identity
 from rh_absences import absence_action
 from rh_courses import courses_action
-from rh_manual_certification import manual_action
+from rh_document_controls import (reprint_action,records_action,require_manager,clinical_reprint,
+                                  note_fields,register_record,RECORD_TYPES,REQUIRED_RECORDS)
 from rh_specializations import refresh_permissions, SPECIALIZATION_FIELDS
 from rh_records import record_action,staff_board
 from rh_movements import movement_action
@@ -187,6 +188,8 @@ class handler(BaseHTTPRequestHandler):
                     raise ValueError("PDF inválido ou grande demais.")
                 ticket=self.headers.get("X-HP-PDF-Ticket","")
                 if not ticket or len(ticket)>4096:raise ValueError("Documento não autorizado.")
+                if unseal(config,ticket,"pdf_ticket").get("second") is True:
+                    require_manager(self.current_rh(config),SupabaseRepository())
                 return self.json(200,send_pdf(config,actor,ticket,self.rfile.read(n)))
             if not 0<n<=65536:raise ValueError("Dados inválidos.")
             if self.headers.get("Content-Type","").split(";")[0].strip()!="application/json":
@@ -196,10 +199,14 @@ class handler(BaseHTTPRequestHandler):
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
-                if payload.get("action") in ("manual_certificate_lookup","manual_certificate_generate","manual_certificate_failure","manual_certificate_publish"):
-                    result=manual_action(payload,actor)
+                if str(payload.get("action","")).startswith("manual_certificate_"):
+                    raise PermissionError("Certificação manual substituída pela segunda via de certificados emitidos.")
+                if payload.get("action") in ("certificate_reprint_lookup","certificate_reprint_generate"):
+                    result=reprint_action(payload,actor)
                     if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
                     return self.json(200,result)
+                if payload.get("action") in ("prontuario_list","prontuario_complemento"):
+                    return self.json(200,records_action(payload,actor))
                 if payload=={"action":"identity"}:
                     row=rh_synchronize(actor)
                     return self.json(200,refresh_permissions(rh_public_identity(row,actor),SupabaseRepository(),actor))
@@ -246,10 +253,11 @@ class handler(BaseHTTPRequestHandler):
                     if payload.get("action")=="search":
                         if set(payload)-{"key","second","action","id_paciente","offset"}:raise ValueError("Busca inválida.")
                         repo=SupabaseRepository()
-                        return self.json(200,repo.search_emitted_documents(key,payload.get("id_paciente"),payload.get("offset",0)))
+                        return self.json(200,clinical_reprint(self.current_rh(config),repo,key,payload.get("id_paciente"),payload.get("offset",0)))
                     if set(payload)-{"key","second","id_paciente","document_id"}:raise ValueError("A segunda via não permite editar os dados originais.")
                     repo=SupabaseRepository()
-                    row=repo.get_emitted_document(key,payload.get("id_paciente"),payload.get("document_id"))
+                    if not payload.get("document_id"):raise ValueError("Selecione o documento original.")
+                    row=clinical_reprint(self.current_rh(config),repo,key,payload.get("id_paciente"),doc=payload.get("document_id"))
                     if not row:return self.json(404,{"message":"Não existe registro deste documento para o ID informado."})
                     values=dict(row["dados_originais"])
                     values.update(medico_nome=row["medico_nome"],medico_fonte=row["fonte_assinatura"])
@@ -262,7 +270,8 @@ class handler(BaseHTTPRequestHandler):
                     pdf=render_document(key,values,True,issued=issued,reissued=datetime.now(TZ))
                     ticket=make_ticket(config,actor,key,True,pdf,values,issued)
                 else:
-                    if set(payload)-{"key","second","values"}:raise ValueError("Emissão inválida.")
+                    if set(payload)-({"key","second","values","prontuario"} if key in RECORD_TYPES else {"key","second","values"}):raise ValueError("Emissão inválida.")
+                    note=note_fields(payload.get("prontuario"),required=key in REQUIRED_RECORDS) if key in RECORD_TYPES else None
                     values=payload.get("values")
                     validate_document_fields(key,values)
                     validate_signature_access(values,actor)
@@ -279,11 +288,19 @@ class handler(BaseHTTPRequestHandler):
                         allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
                         values={name:str(value or "").strip() for name,value in values.items() if name in allowed and isinstance(value,(str,int,float)) and not isinstance(value,bool)}
                         validate_document_fields(key,values)
+                    if key in RECORD_TYPES:
+                        allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
+                        values={name:value for name,value in values.items() if name in allowed}
                     pdf=render_document(key,values,False,issued=issued)
-                    ticket=make_ticket(config,actor,key,False,pdf,values,issued)
+                    ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=note is not None)
+                    original=None
                     if key in SECOND:
                         details=document_details(key,values,issued)
-                        repo.save_emitted_document({"tipo_documento":key,"id_paciente":details["patient_id"],"nome_paciente":details["patient"],"dados_originais":values,"medico_nome":details["doctor"],"medico_discord_id":actor["discord_id"],"fonte_assinatura":values["medico_fonte"],"emitido_em":issued.isoformat()})
+                        original={"tipo_documento":key,"id_paciente":details["patient_id"],"nome_paciente":details["patient"],"dados_originais":values,"medico_nome":details["doctor"],"medico_discord_id":actor["discord_id"],"fonte_assinatura":values["medico_fonte"],"emitido_em":issued.isoformat()}
+                    if note is not None:
+                        register_record(self.current_rh(config),SupabaseRepository(),key,document_details(key,values,issued),issued,note,original)
+                    elif original is not None:
+                        repo.save_emitted_document(original)
                 return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
             if payload.get("action")=="save":validate_signature_access(payload.get("values"),actor)
             return self.json(200,history_action(route,payload,actor))

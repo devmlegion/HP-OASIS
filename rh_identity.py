@@ -102,9 +102,15 @@ def public_identity(row, actor):
     signatures = set(actor.get("signature_roles", ()))
     courses = (["aeromedico"] if "aero" in signatures else []) + (["socorrista","gam"] if "soc" in signatures else [])
     direction = active and role in {"diretor","diretora"} and (actor.get("rh_direction") is True or bool(signatures & {"director","directress"}))
+    from rh_document_controls import manager, record_scope
+    doc_identity = {"cargo": ROLE_NAMES[role], "situacao": row["situacao"]}
     return {"nome": row["nome"], "id_cidade": row["id_cidade"], "cargo": ROLE_NAMES[role],
             "situacao": row["situacao"], "data_admissao": row.get("data_admissao"),
-            "permissoes": {"ausencias": active, "ficha": True,
+            "permissoes": {"ausencias": active,
+                           "segunda_via_certificados": manager(doc_identity),
+                           "segunda_via_documentos": manager(doc_identity),
+                           "prontuarios_consulta": sorted(record_scope(doc_identity)),
+                           "prontuarios_registro": sorted(record_scope(doc_identity, True)), "ficha": True,
                            "solicitar_cursos": active and professional,
                            "gestao_rh": active and role in MANAGERS,
                            "acompanhar_cursos": direction,

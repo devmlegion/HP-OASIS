@@ -182,11 +182,12 @@ def components_acknowledged(result,attachments):
     if [a["filename"] for a in received]!=[a["filename"] for a in attachments]:return False
     return all(not re.fullmatch(r"[0-9]{17,20}",str(expected.get("id",""))) or str(expected["id"])==actual["id"] for expected,actual in zip(attachments,received))
 
-def make_ticket(config,actor,key,second,pdf,values,issued):
+def make_ticket(config,actor,key,second,pdf,values,issued,*,prontuario=False):
     _,title=route(key,second)
     if not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:
         raise ValueError("Documento excede o limite de envio.")
     details=document_details(key,values,issued)
+    if prontuario and not second and key in {"adoption","weapons","apprentice","birth"}:details["prontuario"]=True
     message_content(title,details,issued,key in TRAINING)
     ticket=seal(config,{"purpose":"pdf_ticket","expires":actor["expires"],"discord_id":actor["discord_id"],"key":key,"second":second,"sha256":hashlib.sha256(pdf).hexdigest(),"details":details})
     if len(ticket)>4096:raise ValueError("Dados muito longos para o envio.")
@@ -218,6 +219,7 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
     filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
     content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA","GAM"))
+    if details.get("prontuario") is True:content+="\nLaudo inserido nos Documentos/Prontuários do HPSUL"
     payload=document_components(content,[{"id":0,"filename":filename}])
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()

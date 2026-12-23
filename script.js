@@ -39,6 +39,7 @@ const data = [
   /* HP_ADMIN_END */
 ];
 
+let hpDocumentPerms={};
 const hpCourses = typeof HP_COURSES === "undefined" ? [] : HP_COURSES;
 const hpCourseDirection=typeof HP_RH_DIRECTION!=="undefined"?HP_RH_DIRECTION:typeof HP_SIGNATURE_ROLES!=="undefined"&&HP_SIGNATURE_ROLES.some(r=>["director","directress"].includes(r));
 if (hpCourses.length||hpCourseDirection) data.push({category:"Formação e Certificação",icon:"graduationCap",access:hpCourses.length?"APENAS INSTRUTORES":"DIREÇÃO",courses:hpCourses,items:[]});
@@ -330,7 +331,7 @@ function renderWorkspace() {
           <span class="specialty-card-icon">${categoryIcon(group.icon)}</span>
           <span class="specialty-card-copy"><strong>${escapeHTML(group.title)}</strong><small>${group.items.length} serviços disponíveis</small></span>
           <span class="specialty-card-arrow" aria-hidden="true">→</span>
-        </button>`).join("")}</div>`;
+        </button>`).join("")}${category.category==="Consultas Médicas"?prontuarioCard():""}</div>`;
     return;
   }
 
@@ -381,7 +382,7 @@ function renderMobileCatalog() {
         <div class="specialty-group">
           <h3 class="specialty-title">${categoryIcon(group.icon)}<span>${escapeHTML(group.title)}</span></h3>
           ${group.items.map(renderItem).join("")}
-        </div>`).join("");
+        </div>`).join("")+(category.category==="Consultas Médicas"?prontuarioCard():"");
     } else {
       itemsHTML = (category.items || []).map(renderItem).join("");
     }
@@ -735,19 +736,20 @@ function openPatientForm(selected = null) {
       button.addEventListener("click",()=>openPatientForm(doc));
       area.appendChild(button);
     }
-    document.querySelector(".patient-submit-btn").hidden=true;
+    document.querySelector("#patientForm .patient-submit-btn").hidden=true;
     patientOverlay.classList.add("visible");patientOverlay.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");
     return;
   }
   selected=selected || candidates[0];
   if (!selected) { alert("Selecione o serviço ou documento correspondente antes de inserir os dados."); return; }
+  if(selected.second&&!hpDocumentPerms.segunda_via_documentos){alert("Segunda via exclusiva do Médico Administrativo e da Direção.");return;}
   clearGeneratedPatientFiles();
   activePatientDocument = { ...selected.definition, key: selected.key, second: selected.second, sourceName:selected.sourceName };
-  document.querySelector(".patient-submit-btn").hidden=false;
+  document.querySelector("#patientForm .patient-submit-btn").hidden=false;
   patientHistoryState = null; patientHistoryLoading = false; historyRequestId++;
   document.getElementById("patientFormTitle").textContent = activePatientDocument.title + (activePatientDocument.second ? " — 2ª VIA" : "");
   if (activePatientDocument.second) {openSecondCopyFields();return;}
-  document.querySelector(".patient-submit-btn").disabled=false;
+  document.querySelector("#patientForm .patient-submit-btn").disabled=false;
   document.getElementById("patientFormSubtitle").textContent = activePatientDocument.kind === "vaccination" ? "Informe o ID para recuperar uma carteira existente ou cadastrar uma nova." : "Preencha os dados para gerar o documento em PDF.";
   let fields = activePatientDocument.fields.map(patientFieldMarkup).join("");
   if (activePatientDocument.extraFields) fields += activePatientDocument.extraFields.map(patientFieldMarkup).join("");
@@ -767,8 +769,11 @@ function openPatientForm(selected = null) {
   fields += patientFieldMarkup(["Nome do profissional responsável","medico_nome"]);
   fields += patientFieldMarkup(["Fonte da assinatura","medico_fonte","select",typeof HP_SIGNATURE_OPTIONS === "undefined" ? ["Manuscrita","Manuscrita forte","Cursiva"] : HP_SIGNATURE_OPTIONS]);
   const validity = activePatientDocument.validity ? `<div class="patient-validity">Validade: 15 dias após a emissão. Data e validade serão calculadas automaticamente.</div>` : "";
+  if(["adoption","weapons","apprentice","birth"].includes(activePatientDocument.key)&&(activePatientDocument.key!=="birth"||hpDocumentPerms.prontuarios_registro?.includes("birth"))){
+    fields+=`<details class="patient-field patient-field-wide" id="hpInternalReport" style="grid-column:1/-1"><summary>Inserir laudo no prontuário${activePatientDocument.key==="birth"?" (opcional)":" (obrigatório)"}</summary><p>Registro interno e sigiloso. Será salvo na geração do documento; não aparece no PDF.</p><label for="hpInternalLaudo">Laudo</label><textarea id="hpInternalLaudo" maxlength="4000" rows="5"></textarea><label for="hpInternalObs">Observações internas (opcional)</label><textarea id="hpInternalObs" maxlength="2000" rows="3"></textarea></details>`;
+  }
   document.getElementById("patientFields").innerHTML = fields + validity;
-  document.querySelector(".patient-submit-btn").textContent = "Gerar PDF";
+  document.querySelector("#patientForm .patient-submit-btn").textContent = "Gerar PDF";
   document.getElementById("patientForm").reset();
   const examDate = document.getElementById("patient-data_exame") || document.getElementById("patient-data_coleta");
   if (examDate) {
@@ -806,7 +811,7 @@ function closePatientForm() {
   clearGeneratedPatientFiles();
   patientOverlay.classList.remove("visible"); patientOverlay.setAttribute("aria-hidden", "true");
   document.getElementById("patientForm").reset(); document.getElementById("patientFields").innerHTML = "";
-  activePatientDocument = null; patientHistoryState = null; patientHistoryLoading = false; historyRequestId++; document.querySelector(".patient-submit-btn").textContent = "Gerar PDF"; document.querySelector(".patient-submit-btn").disabled = false; document.querySelector(".patient-submit-btn").hidden=false; document.body.classList.toggle("modal-open",summaryOverlay.classList.contains("visible"));
+  activePatientDocument = null; patientHistoryState = null; patientHistoryLoading = false; historyRequestId++; document.querySelector("#patientForm .patient-submit-btn").textContent = "Gerar PDF"; document.querySelector("#patientForm .patient-submit-btn").disabled = false; document.querySelector("#patientForm .patient-submit-btn").hidden=false; document.body.classList.toggle("modal-open",summaryOverlay.classList.contains("visible"));
 }
 
 function formatDateBR(date) { return date.toLocaleDateString("pt-BR"); }
@@ -836,6 +841,12 @@ async function generatePatientPDF() {
   const emissionId = patientEmissionId;
   let values = Object.fromEntries(new FormData(form).entries());
   const definition = activePatientDocument;
+  let prontuario=null;
+  if(!definition.second&&["adoption","weapons","apprentice","birth"].includes(definition.key)){
+    const laudo=document.getElementById("hpInternalLaudo")?.value.trim()||"",observacoes=document.getElementById("hpInternalObs")?.value.trim()||"";
+    if(!laudo&&(definition.key!=="birth"||observacoes)){const area=document.getElementById("hpInternalReport");if(area)area.open=true;alert("Informe o laudo interno antes de gerar o documento.");document.getElementById("hpInternalLaudo")?.focus();return;}
+    if(laudo)prontuario={laudo,observacoes};
+  }
   if (definition.second && (patientHistoryState?.kind!=="second" || patientHistoryState.id!==values.id_paciente.trim() || patientHistoryState.key!==definition.key || !patientHistoryState.documents.some(doc=>doc.id===values.document_id))) {
     alert("Busque e selecione o documento original antes de gerar a segunda via.");return;
   }
@@ -868,7 +879,7 @@ async function generatePatientPDF() {
       const response = await fetch("/api/documents/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(job.second ? {key:job.key,second:true,id_paciente:values.id_paciente.trim(),document_id:values.document_id} : { key: job.key, second: false, values })
+        body: JSON.stringify(job.second ? {key:job.key,second:true,id_paciente:values.id_paciente.trim(),document_id:values.document_id} : { key: job.key, second: false, values, ...(prontuario?{prontuario}:{}) })
       });
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
@@ -971,8 +982,9 @@ function render() {
 }
 
 catalog.addEventListener("click", event => {
-  const courseButton=event.target.closest("[data-training-course]");
-  if(courseButton){openTrainingForm(courseButton.dataset.trainingCourse);return;}
+  const courseButton=event.target.closest("[data-training-course],[data-reprint-course]");
+  if(courseButton){openCertificateReprint(courseButton.dataset.reprintCourse||trainingCode[courseButton.dataset.trainingCourse]);return;}
+  if(event.target.closest("[data-prontuario-open]")){openProntuario();return;}
   const actionButton = event.target.closest("[data-action]");
   if (actionButton) {
     if(actionButton.dataset.action==="catalog-retry"){refreshCatalog(true);return;}
@@ -1045,8 +1057,16 @@ patientOverlay.addEventListener("click", event => { if (event.target === patient
 /* HP_ADMIN_END */
 
 const specializationIcons={psicologia:"brain",obstetricia:"pregnant",pediatria:"baby",cirurgia:"scissors",anestesiologia:"syringe"};
+const trainingCode={trainingAero:"aeromedico",trainingSoc:"socorrista",trainingGam:"gam"};
+const allTrainingCards=[{key:"trainingAero",title:"Formação de Aeromédico"},{key:"trainingSoc",title:"Formação de Socorrista"},{key:"trainingGam",title:"Formação no GAM"}];
+const allSpecializationCards=[["psicologia","Psicologia"],["obstetricia","Obstetrícia"],["pediatria","Pediatria"],["cirurgia","Cirurgia"],["anestesiologia","Anestesiologia"]].map(([codigo,nome])=>({codigo,nome:"Especialização em "+nome}));
 function specializationCard(course){
-  return `<article class="specialty-card"><span class="specialty-card-icon">${categoryIcon(specializationIcons[course.codigo]||"graduationCap")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.nome)}</strong><small>${escapeHTML(course.situacao==="concluido"?"Concluída":course.situacao==="em_andamento"?"Solicitação em andamento":course.disponivel?"Disponível":"Em breve")}</small></span></article>`;
+  const allowed=hpDocumentPerms.segunda_via_certificados===true;
+  const inside=`<span class="specialty-card-icon">${categoryIcon(specializationIcons[course.codigo]||"graduationCap")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.nome)}</strong><small>${allowed?"Segunda via de certificado":escapeHTML(course.situacao==="concluido"?"Concluída":course.situacao==="em_andamento"?"Solicitação em andamento":course.disponivel?"Disponível":"Em breve")}</small></span>`;
+  return allowed?`<button type="button" class="specialty-card" data-reprint-course="${escapeHTML(course.codigo)}">${inside}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`:`<article class="specialty-card">${inside}</article>`;
+}
+function prontuarioCard(){
+  return hpDocumentPerms.prontuarios_consulta?.length?`<button type="button" class="specialty-card" data-prontuario-open><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>Consultar prontuários</strong><small>Documentos e laudos internos</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`:"";
 }
 function preparedAssessmentMarkup(policy){
   const questions=Number(policy?.questoes),minimum=Number(policy?.minimo_acertos),limit=Number(policy?.limite_laudo);
@@ -1057,102 +1077,122 @@ function preparedAssessmentMarkup(policy){
     <article class="finance-card rh-course-row"><b>Decisão final</b><p>Exclusiva da Direção · Certificação após aprovação</p></article>`;
 }
 function syncSpecializationCategory(perms){
-  const courses=Array.isArray(perms?.especializacoes_gestao)?perms.especializacoes_gestao:[];
-  const current=data.findIndex(c=>c.specialization);
-  if(current<0&&!courses.length)return;
-  if(current>=0&&JSON.stringify(data[current].courses)===JSON.stringify(courses))return;
-  const selected=data[selectedCategoryIndex];
-  const open=Array.from(document.querySelectorAll(".category.open")).map(node=>data[Number(node.querySelector(".category-toggle")?.dataset.mobileCategoryIndex)]);
-  if(current>=0)data.splice(current,1);
-  if(courses.length)data.splice(data.findIndex(c=>c.rh),0,{category:"Especializações Médicas",icon:"stethoscope",access:"APENAS ESPECIALISTAS",specialization:true,courses,items:[]});
-  selectedCategoryIndex=Math.max(0,data.indexOf(selected));
+  const previous=JSON.stringify([hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta]);
+  hpDocumentPerms=perms||{};
+  const allowed=hpDocumentPerms.segunda_via_certificados===true;
+  const specs=Array.isArray(perms?.especializacoes_gestao)?perms.especializacoes_gestao:[];
+  const selected=data[selectedCategoryIndex]?.category;
+  const open=Array.from(document.querySelectorAll(".category.open")).map(node=>data[Number(node.querySelector(".category-toggle")?.dataset.mobileCategoryIndex)]?.category);
+  let changed=previous!==JSON.stringify([hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta]);
+  const sync=(category,entry)=>{
+    const index=data.findIndex(c=>c.category===category);
+    if(index>=0&&entry&&JSON.stringify(data[index])===JSON.stringify(entry))return;
+    if(index<0&&!entry)return;
+    changed=true;
+    if(index>=0)data.splice(index,1);
+    if(entry)data.splice(index>=0?index:Math.max(0,data.findIndex(c=>c.specialization||c.rh)),0,entry);
+  };
+  const courses=allowed?allTrainingCards:hpCourses;
+  sync("Formação e Certificação",courses.length||hpCourseDirection?{category:"Formação e Certificação",icon:"graduationCap",access:allowed?"SEGUNDA VIA DE CERTIFICADOS":hpCourses.length?"APENAS INSTRUTORES":"DIREÇÃO",courses,items:[]}:null);
+  const specialties=allowed?allSpecializationCards.map(c=>({...c,...specs.find(x=>x.codigo===c.codigo)})):specs;
+  sync("Especializações Médicas",specialties.length?{category:"Especializações Médicas",icon:"stethoscope",access:allowed?"SEGUNDA VIA DE CERTIFICADOS":"APENAS ESPECIALISTAS",specialization:true,courses:specialties,items:[]}:null);
+  // Keep the catalogue order: operational training, specializations, RH.
+  const ti=data.findIndex(c=>c.category==="Formação e Certificação"),si=data.findIndex(c=>c.specialization);
+  if(ti>=0&&si>=0&&si<ti){const [spec]=data.splice(si,1);data.splice(data.findIndex(c=>c.rh),0,spec);changed=true;}
+  if(!changed)return;
+  selectedCategoryIndex=Math.max(0,data.findIndex(c=>c.category===selected));
   if(window.innerWidth<=600){
     renderCatalog();
     document.querySelectorAll(".category").forEach((node,i)=>{
-      node.classList.toggle("open",open.includes(data[i]));
+      node.classList.toggle("open",open.includes(data[i]?.category));
       node.querySelector(".category-toggle").setAttribute("aria-expanded",String(node.classList.contains("open")));
     });
-  }else{
-    renderSidebar();
-    if(selected?.specialization)renderWorkspace();
-  }
+  }else{renderSidebar();renderWorkspace();}
 }
 function trainingCourseCard(course){
-  return `<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}"><span class="specialty-card-icon">${categoryIcon(course.key === "trainingAero" ? "helicopter" : course.key === "trainingGam" ? "motorcycle" : "ambulance")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Certificado ou parecer</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
+  const inside=`<span class="specialty-card-icon">${categoryIcon(course.key==="trainingAero"?"helicopter":course.key==="trainingGam"?"motorcycle":"ambulance")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Segunda via de certificado</small></span>`;
+  return hpDocumentPerms.segunda_via_certificados===true?`<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}">${inside}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`:`<article class="specialty-card training-course-card">${inside}</article>`;
 }
-let trainingOverlay=null,trainingBusy=false,trainingFile=null,trainingRevision=0;
-function clearTrainingFile(){
-  if(trainingFile)URL.revokeObjectURL(trainingFile.url);
-  trainingFile=null;
-  trainingOverlay?.querySelector(".training-actions")?.replaceChildren();
-}
-function closeTrainingForm(){
-  if(!trainingOverlay||trainingBusy)return;
-  trainingRevision++;clearTrainingFile();trainingOverlay.remove();trainingOverlay=null;
+let documentControlOverlay=null,documentControlURL=null;
+function closeDocumentControl(){
+  if(!documentControlOverlay)return;
+  if(documentControlURL)URL.revokeObjectURL(documentControlURL);
+  documentControlURL=null;documentControlOverlay.remove();documentControlOverlay=null;
   document.body.classList.toggle("modal-open",summaryOverlay.classList.contains("visible")||document.getElementById("patientOverlay")?.classList.contains("visible"));
 }
-function openTrainingForm(key){
-  const course=hpCourses.find(c=>c.key===key),code={trainingAero:"aeromedico",trainingSoc:"socorrista",trainingGam:"gam"}[key];
-  if(!course||!code||trainingBusy)return;
-  closeTrainingForm();
-  const overlay=document.createElement("div");overlay.className="patient-overlay visible";overlay.id="trainingOverlay";
-  overlay.innerHTML=`<section class="patient-modal" role="dialog" aria-modal="true" aria-labelledby="trainingTitle"><header class="patient-modal-header"><div><h2 id="trainingTitle">${escapeHTML(course.title)}</h2><p>Consulte o ID e informe o resultado do curso.</p></div><button type="button" class="summary-close" data-training-close aria-label="Fechar formulário">×</button></header>
-  <form class="patient-form"><div class="patient-fields">
-  <div class="patient-field"><label for="training-id">ID do aluno</label><input id="training-id" name="id" required maxlength="30" inputmode="numeric" pattern="[0-9]{1,30}" autocomplete="off"></div>
-  <div class="patient-field"><label for="training-student">Nome do aluno</label><input id="training-student" name="nome" readonly></div>
-  <div class="patient-field"><label for="training-instructor">Nome do instrutor</label><input id="training-instructor" name="medico_nome" readonly></div>
-  <div class="patient-field"><label for="training-font">Fonte da assinatura</label><select id="training-font" name="medico_fonte" required><option value="">Selecione</option>${course.fonts.map(f=>`<option value="${escapeHTML(f)}">${escapeHTML(signatureDisplayName(f))}</option>`).join("")}</select></div>
-  <div class="patient-field"><label for="training-result">Resultado</label><select id="training-result" name="resultado" required><option value="">Selecione</option><option>APROVADO</option><option>REPROVADO</option></select></div>
-  <div class="patient-field patient-field-wide training-reason" style="grid-column:1/-1;display:none"><label for="training-reason">Parecer (máximo 500 caracteres)</label><textarea id="training-reason" name="parecer" maxlength="500" rows="3" disabled></textarea></div></div>
-  <div class="training-status" role="status" aria-live="polite"></div><div class="patient-form-actions"><button type="button" data-training-close class="patient-cancel-btn">Cancelar</button><button type="submit" class="patient-submit-btn" disabled>Gerar certificado</button></div><div class="patient-form-actions training-actions"></div></form></section>`;
-  trainingOverlay=overlay;document.body.append(overlay);document.body.classList.add("modal-open");
-  const form=overlay.querySelector("form"),id=form.elements.id,result=form.elements.resultado,reason=form.elements.parecer,font=form.elements.medico_fonte,submit=form.querySelector("[type=submit]"),status=overlay.querySelector(".training-status"),actions=overlay.querySelector(".training-actions");
-  let info=null,lookupSerial=0,timer=null,sent=false,chave=null,locked=false;
-  const current=()=>trainingOverlay===overlay;
-  const eligible=()=>!!info&&(info.permitido===true||info.pode_retomar===true);
-  const update=()=>{const resume=info?.pode_retomar===true,failed=result.value==="REPROVADO";reason.disabled=trainingBusy||locked||!eligible()||!failed;reason.required=failed;reason.closest(".training-reason").style.display=failed?"":"none";font.disabled=trainingBusy||locked||!eligible()||resume;result.disabled=trainingBusy||locked||!eligible()||resume;id.disabled=trainingBusy||locked;submit.disabled=trainingBusy||locked||sent||!eligible();submit.textContent=failed?"Enviar parecer ao Discord":resume?"Retomar certificado":"Gerar certificado";};
-  async function request(action,extra={}){const r=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,curso:code,...extra})});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).message||"Não foi possível concluir.");return r;}
-  const messages={nao_localizado:"Funcionário não localizado.",certificacao_propria:"Você não pode certificar a si próprio.",funcionario_impedido:"A situação funcional não permite certificação.",certificado_emitido:"Este funcionário já possui o certificado desta formação.",certificado_pendente:"Curso aprovado. Utilize a emissão vinculada à formação original.",registro_divergente:"Registro divergente. Solicite revisão do RH.",outro_instrutor:"Solicitação vinculada a outro instrutor.",solicitacao_existente:"Já existe uma solicitação. Utilize Solicitações de cursos.",disponivel:"Aluno localizado. Formação disponível para certificação."};
-  async function lookupStudent(serial,city){
-    if(!current()||serial!==lookupSerial)return;
-    status.textContent="Consultando cadastro e formação…";
-    try{
-      const d=await (await request("manual_certificate_lookup",{id_cidade:city})).json();
-      if(!current()||serial!==lookupSerial||id.value.trim()!==city)return;
-      info=d;form.elements.nome.value=d.nome||"";form.elements.medico_nome.value=d.instrutor||"";
-      if(d.pode_retomar){chave=d.formacao_id;font.value=d.fonte;result.value="APROVADO";status.textContent="Registro original localizado. Retome a emissão ou publicação pendente.";}
-      else{status.textContent=d.entrega_incerta?"Entrega não confirmada. Solicite conferência ao RH.":(messages[d.situacao]||"Certificação indisponível.");if(d.responsavel&&d.situacao==="outro_instrutor")status.textContent+=" Responsável: "+d.responsavel;}
-      if(d.solicitacao_id){const b=document.createElement("button");b.type="button";b.className="patient-cancel-btn";b.textContent="Ver solicitação";b.addEventListener("click",()=>{closeTrainingForm();document.dispatchEvent(new CustomEvent("hp-rh-course-target",{detail:{id:d.solicitacao_id}}));});actions.append(b);}
-    }catch(error){if(current()&&serial===lookupSerial){info=null;status.textContent=error.message;}}
-    finally{if(current()&&serial===lookupSerial)update();}
-  }
-  id.addEventListener("input",()=>{if(trainingBusy||locked)return;clearTimeout(timer);const serial=++lookupSerial,city=id.value.trim();info=null;sent=false;chave=null;form.elements.nome.value="";form.elements.medico_nome.value="";font.value="";result.value="";reason.value="";clearTrainingFile();status.textContent="";update();if(/^\d{1,30}$/.test(city)){status.textContent="Aguardando consulta…";timer=setTimeout(()=>lookupStudent(serial,city),350);}else if(city)status.textContent="Informe somente os números do ID.";});
-  result.addEventListener("change",update);font.addEventListener("change",()=>{if(!info?.pode_retomar)chave=null;});update();id.focus();
-  overlay.querySelectorAll("[data-training-close]").forEach(b=>b.addEventListener("click",closeTrainingForm));overlay.addEventListener("click",e=>{if(e.target===overlay)closeTrainingForm();});
-  form.addEventListener("submit",async e=>{
-    e.preventDefault();if(trainingBusy||locked||sent||!eligible()||!form.reportValidity()||!font.value||!result.value)return;
-    if(!confirm(result.value==="REPROVADO"?"Confirma a reprovação e o envio do parecer?":"Confirma a aprovação e a emissão deste certificado?"))return;
-    const city=id.value.trim(),assinatura=font.value,failed=result.value==="REPROVADO",parecer=reason.value;
-    if(!chave)chave=crypto.randomUUID();const operation=chave;
-    clearTrainingFile();trainingBusy=true;update();status.textContent=failed?"Enviando parecer…":"Gerando certificado…";
-    try{
-      if(failed){const d=await (await request("manual_certificate_failure",{id_cidade:city,fonte:assinatura,parecer})).json();if(!d.ok)throw new Error(d.message||"Envio não confirmado.");locked=true;sent=true;status.textContent=d.message;return;}
-      const r=await request("manual_certificate_generate",{id_cidade:city,fonte:assinatura,chave:operation});
-      const blob=await r.blob();if(blob.type!=="application/pdf")throw new Error("Certificado inválido.");
-      trainingFile={blob,url:URL.createObjectURL(blob)};locked=true;
-      const link=document.createElement("a");link.className="patient-cancel-btn";link.href=trainingFile.url;link.download="certificado-"+code+".pdf";link.textContent="Baixar PDF";
-      const send=document.createElement("button");send.type="button";send.className="patient-submit-btn";send.textContent="Enviar ao Discord";
-      send.addEventListener("click",async()=>{
-        if(trainingBusy||sent)return;trainingBusy=true;send.disabled=true;update();status.textContent="Enviando certificado…";
-        try{const d=await (await request("manual_certificate_publish",{id:operation})).json();status.textContent=d.message||"Publicação pendente.";if(d.ok){sent=true;send.textContent="Enviado ao Discord ✓";}else send.disabled=d.retryable!==true;}
-        catch(error){status.textContent=error.message+" Consulte o ID novamente para confirmar a situação antes de reenviar.";send.disabled=true;}
-        finally{trainingBusy=false;update();void rhRefreshNotices();}
-      });actions.append(link,send);status.textContent="Certificado registrado. Publicação pendente.";void rhRefreshNotices();
-    }catch(error){status.textContent=error.message+" Consulte novamente o ID antes de repetir a operação.";info=null;}
-    finally{trainingBusy=false;update();}
-  });
+function documentControlModal(title,subtitle,body){
+  closeDocumentControl();
+  const overlay=document.createElement("div");overlay.className="patient-overlay visible hp-document-control";
+  overlay.innerHTML=`<section class="patient-modal" role="dialog" aria-modal="true" aria-labelledby="hpDocControlTitle"><header class="patient-modal-header"><div><h2 id="hpDocControlTitle">${escapeHTML(title)}</h2><p>${escapeHTML(subtitle)}</p></div><button type="button" class="summary-close" data-doc-close aria-label="Fechar">×</button></header><div class="patient-form">${body}</div></section>`;
+  documentControlOverlay=overlay;document.body.append(overlay);document.body.classList.add("modal-open");
+  overlay.querySelectorAll("[data-doc-close]").forEach(b=>b.addEventListener("click",closeDocumentControl));
+  overlay.addEventListener("click",e=>{if(e.target===overlay)closeDocumentControl();});
+  return overlay;
 }
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&trainingOverlay)closeTrainingForm();});
+async function documentControlRequest(payload){
+  const r=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).message||"Não foi possível concluir.");
+  return r;
+}
+function openCertificateReprint(code){
+  if(hpDocumentPerms.segunda_via_certificados!==true)return;
+  const title=allTrainingCards.find(c=>trainingCode[c.key]===code)?.title||allSpecializationCards.find(c=>c.codigo===code)?.nome;
+  if(!title)return;
+  const overlay=documentControlModal(title+" — 2ª VIA","Informe o ID do aluno para localizar o certificado original. Os dados não podem ser alterados.",`<form><div class="patient-fields"><div class="patient-field"><label for="hpCopyID">ID do aluno</label><input id="hpCopyID" required maxlength="30" inputmode="numeric" pattern="[0-9]{1,30}" autocomplete="off"></div><button type="button" class="patient-cancel-btn" data-copy-search>Buscar documento</button></div><p role="status" aria-live="polite" data-copy-status>Informe o ID para buscar.</p><div class="patient-form-actions"><button type="button" class="patient-cancel-btn" data-doc-close>Cancelar</button><button type="submit" class="patient-submit-btn" disabled>Gerar 2ª Via</button></div><div class="patient-form-actions" data-copy-result></div></form>`);
+  const form=overlay.querySelector("form"),id=overlay.querySelector("#hpCopyID"),status=overlay.querySelector("[data-copy-status]"),search=overlay.querySelector("[data-copy-search]"),submit=form.querySelector("[type=submit]"),result=overlay.querySelector("[data-copy-result]");
+  let revision=0,found="";
+  function reset(){revision++;found="";submit.disabled=true;search.disabled=false;result.replaceChildren();if(documentControlURL){URL.revokeObjectURL(documentControlURL);documentControlURL=null;}}
+  id.addEventListener("input",()=>{reset();status.textContent="Informe o ID para buscar.";});
+  search.addEventListener("click",async()=>{
+    if(!id.reportValidity())return;reset();const current=revision,city=id.value.trim();search.disabled=true;status.textContent="Buscando certificado original…";
+    try{const d=await (await documentControlRequest({action:"certificate_reprint_lookup",curso:code,id_cidade:city})).json();
+      if(documentControlOverlay!==overlay||current!==revision)return;
+      if(d.encontrado){found=city;status.textContent=d.nome+" · Conclusão: "+String(d.data_conclusao).split("-").reverse().join("/");submit.disabled=false;}else status.textContent="Nenhum certificado emitido pelo fluxo normal localizado.";
+    }catch(e){if(documentControlOverlay===overlay&&current===revision)status.textContent=e.message;}
+    finally{if(documentControlOverlay===overlay&&current===revision)search.disabled=false;}
+  });
+  form.addEventListener("submit",async e=>{
+    e.preventDefault();if(!found||found!==id.value.trim())return;const current=++revision;submit.disabled=true;search.disabled=true;status.textContent="Gerando segunda via…";
+    try{const r=await documentControlRequest({action:"certificate_reprint_generate",curso:code,id_cidade:found}),blob=await r.blob();if(blob.type!=="application/pdf")throw new Error("Certificado inválido.");
+      if(documentControlOverlay!==overlay||current!==revision)return;
+      if(documentControlURL)URL.revokeObjectURL(documentControlURL);documentControlURL=URL.createObjectURL(blob);
+      const link=document.createElement("a");link.className="patient-cancel-btn";link.href=documentControlURL;link.download="certificado-"+code+"-2-via.pdf";link.textContent="Baixar 2ª via";result.replaceChildren(link);status.textContent="Segunda via disponível. A emissão original permanece inalterada.";
+    }catch(e){if(documentControlOverlay===overlay&&current===revision)status.textContent=e.message;}
+    finally{if(documentControlOverlay===overlay&&current===revision){submit.disabled=false;search.disabled=false;}}
+  });
+  id.focus();
+}
+function openProntuario(){
+  if(!hpDocumentPerms.prontuarios_consulta?.length)return;
+  const types={adoption:"Laudo Psicológico – Adoção",weapons:"Laudo Psicológico – Porte de Armas",apprentice:"Laudo Psicológico – Jovem Aprendiz",birth:"Laudo de Nascimento"};
+  const overlay=documentControlModal("Documentos/Prontuários do HPSUL","Consulta sigilosa conforme sua especialidade.",`<form><div class="patient-fields"><div class="patient-field"><label for="hpRecordID">ID do paciente</label><input id="hpRecordID" required maxlength="80" autocomplete="off"></div><button type="submit" class="patient-submit-btn">Buscar prontuário</button></div></form><p role="status" data-record-status>Informe o ID para consultar.</p><div data-record-rows></div><div class="patient-form-actions" data-record-pages></div>`);
+  const form=overlay.querySelector("form"),id=overlay.querySelector("#hpRecordID"),status=overlay.querySelector("[data-record-status]"),rows=overlay.querySelector("[data-record-rows]"),pages=overlay.querySelector("[data-record-pages]");
+  let revision=0,offset=0,city="";
+  const current=seq=>documentControlOverlay===overlay&&revision===seq;
+  id.addEventListener("input",()=>{revision++;city="";rows.replaceChildren();pages.replaceChildren();status.textContent="Informe o ID para consultar.";});
+  async function load(next){
+    const seq=++revision;rows.replaceChildren();pages.replaceChildren();status.textContent="Consultando prontuário…";
+    try{
+      const d=await (await documentControlRequest({action:"prontuario_list",id_paciente:city,offset:next})).json();
+      if(!current(seq))return;offset=next;
+      status.textContent=d.rows.length?"Registros disponíveis conforme sua permissão.":"Nenhum registro disponível para este ID.";
+      for(const row of d.rows){
+        const card=document.createElement("article");card.className="finance-card rh-course-row";
+        card.innerHTML=`<b>${escapeHTML(types[row.tipo_documento]||"Documento")}${row.complemento_de?" · Complemento":""}</b><p>${escapeHTML(row.nome_paciente)} · ${escapeHTML(row.profissional_nome)}</p><p>${escapeHTML(new Date(row.registrado_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}))}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHTML(row.laudo)}</p>${row.observacoes?`<p style="white-space:pre-wrap;overflow-wrap:anywhere"><b>Observações:</b> ${escapeHTML(row.observacoes)}</p>`:""}`;
+        if(row.pode_complementar){
+          const detail=document.createElement("details");detail.innerHTML='<summary>Adicionar complemento</summary><div class="patient-field"><label>Laudo complementar<textarea maxlength="4000" rows="4"></textarea></label><label>Observações<textarea maxlength="2000" rows="3"></textarea></label><button type="button" class="patient-submit-btn">Salvar complemento</button></div>';
+          const [laudo,obs]=detail.querySelectorAll("textarea"),save=detail.querySelector("button");
+          save.addEventListener("click",async()=>{if(!current(seq)||save.disabled)return;if(!laudo.value.trim()){status.textContent="Informe o laudo complementar.";return;}save.disabled=true;try{await documentControlRequest({action:"prontuario_complemento",id:row.id,laudo:laudo.value,observacoes:obs.value});if(current(seq))await load(0);}catch(e){if(current(seq))status.textContent=e.message;}finally{save.disabled=false;}});
+          card.append(detail);
+        }
+        rows.append(card);
+      }
+      for(const [label,page,show] of [["Anterior",offset-20,offset>0],["Próxima",offset+20,d.mais]])if(show){const b=document.createElement("button");b.type="button";b.className="patient-cancel-btn";b.textContent=label;b.addEventListener("click",()=>load(page));pages.append(b);}
+    }catch(e){if(current(seq))status.textContent=e.message;}
+  }
+  form.addEventListener("submit",e=>{e.preventDefault();if(!id.reportValidity())return;city=id.value.trim();load(0);});id.focus();
+}
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&documentControlOverlay)closeDocumentControl();});
 if(typeof HP_ACCESS_LEVEL!=="undefined"&&HP_ACCESS_LEVEL==="instructor"){
   document.querySelector(".summary-button").style.display="none";
   document.querySelector(".trash-btn").style.display="none";
@@ -1269,7 +1309,7 @@ async function rhLoadPermissions(){
       document.querySelectorAll("[data-rh-exam-entry]").forEach(e=>e.hidden=d.permissoes?.gerenciar_provas!==true);
       document.querySelectorAll("[data-rh-habilitation-entry]").forEach(e=>e.hidden=d.permissoes?.reconhecer_habilitacoes!==true);
       document.querySelectorAll("[data-rh-access-status]").forEach(e=>e.textContent="");
-    }catch(e){document.querySelectorAll("[data-rh-access-status]").forEach(el=>el.textContent=e.message);}
+    }catch(e){syncSpecializationCategory({});closeDocumentControl();document.querySelectorAll("[data-rh-access-status]").forEach(el=>el.textContent=e.message);}
     finally{rhPermissionsRequest=null;}
   })();
   return rhPermissionsRequest;
