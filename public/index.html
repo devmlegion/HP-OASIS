@@ -6,23 +6,47 @@
 <meta name="theme-color" content="#080d18">
 <title>Hospital do Sul | OASIS</title>
 <style>
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#f3f7fc;font-family:system-ui,sans-serif}
-body{display:grid;min-height:100dvh;place-items:center}
-a{color:inherit;text-decoration:none;display:flex;min-height:100dvh;width:100%;align-items:center;justify-content:center;flex-direction:column;gap:1.1rem;padding:1.5rem;text-align:center}
-img{display:block;width:min(64vw,260px);height:auto;object-fit:contain}
-strong{font-size:clamp(1.15rem,4vw,1.5rem);font-weight:600}
-p{margin:0;color:#a3b7ce;font-size:.95rem}
-#message{color:#f6c1bd;max-width:28rem;line-height:1.5}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#080d18;color:#f3f7fc;font-family:system-ui,sans-serif}
+body{min-height:100dvh;overflow-x:hidden}
+a{position:relative;isolation:isolate;color:inherit;text-decoration:none;display:grid;min-height:100vh;min-height:100dvh;width:100%;place-items:center;padding:1.5rem;text-align:center;overflow:hidden}
+a::before{content:"";position:absolute;z-index:-2;inset:0;background:radial-gradient(ellipse at 50% 42%,#1b3851 0%,#101e32 32%,#080d18 72%)}
+.atmosphere{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.cross{position:absolute;left:var(--x);top:var(--y);width:var(--size);height:var(--size);opacity:.25;color:#72bded;animation:float 8s ease-in-out infinite alternate;animation-delay:var(--delay)}
+.cross::before,.cross::after{content:"";position:absolute;top:50%;left:50%;width:100%;height:27%;background:currentColor;border-radius:2px;transform:translate(-50%,-50%);box-shadow:0 0 12px #64b9e36b}
+.cross::after{transform:translate(-50%,-50%) rotate(90deg)}
+.line{position:absolute;left:-30%;width:160%;height:1px;top:var(--y);background:linear-gradient(90deg,transparent,#79c8fe18 30%,#71c6ff80 48%,#79c8fe18 64%,transparent);animation:flow 11s ease-in-out infinite alternate;animation-delay:var(--delay);transform:rotate(-14deg)}
+.entry{position:relative;display:flex;align-items:center;flex-direction:column;gap:clamp(2rem,6vh,3.8rem);max-width:100%}
+.logo-wrap{position:relative;display:grid;place-items:center}
+.logo-wrap::before{content:"";position:absolute;z-index:-1;width:115%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#4b96bd30,transparent 68%);animation:breathe 5s ease-in-out infinite}
+img{display:block;width:min(68vw,320px);max-height:52vh;height:auto;object-fit:contain;filter:drop-shadow(0 8px 32px #409bd02c);animation:breathe 5s ease-in-out infinite}
+.prompt{color:#e1efff;font-size:clamp(1rem,3vw,1.15rem);font-weight:500;letter-spacing:.06em;animation:hint 3s ease-in-out infinite}
+#message{color:#f6c1bd;max-width:28rem;line-height:1.5;font-size:.9rem;margin:0}
 a:focus-visible{outline:3px solid #76c7ff;outline-offset:-5px}
+a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
+@keyframes float{from{transform:translateY(-6px);opacity:.14}to{transform:translateY(12px);opacity:.38}}
+@keyframes flow{from{transform:translateX(-12%) rotate(-14deg);opacity:.25}to{transform:translateX(12%) rotate(-14deg);opacity:.7}}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.025)}}
+@keyframes hint{0%,100%{opacity:.76}50%{opacity:1}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}.prompt{opacity:1}}
 </style>
 </head>
 <body>
 <a href="/api/auth/login" aria-label="Clique para iniciar a autenticação com Discord">
-  <img src="/logo.png" alt="Hospital do Sul">
-  <strong>Hospital do Sul</strong>
-  <p>O A S I S</p>
-  <p style="margin-top:1rem;color:#c9def5">Clique para iniciar</p>
-  <p id="message" role="status" hidden></p>
+  <div class="atmosphere" aria-hidden="true">
+    <i class="cross" style="--x:12%;--y:20%;--size:22px;--delay:-1s"></i>
+    <i class="cross" style="--x:81%;--y:17%;--size:16px;--delay:-4s"></i>
+    <i class="cross" style="--x:20%;--y:67%;--size:12px;--delay:-2s"></i>
+    <i class="cross" style="--x:87%;--y:72%;--size:26px;--delay:-6s"></i>
+    <i class="cross" style="--x:48%;--y:84%;--size:15px;--delay:-3s"></i>
+    <i class="line" style="--y:27%;--delay:-3s"></i>
+    <i class="line" style="--y:74%;--delay:-7s"></i>
+  </div>
+  <div class="entry">
+    <div class="logo-wrap"><img src="/logo.png" alt="Hospital do Sul"></div>
+    <span class="prompt">Clique para entrar</span>
+    <p id="message" role="status" hidden></p>
+  </div>
 </a>
 <script>
 const startLink = document.querySelector("a");
