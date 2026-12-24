@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#080d18">
 <title>Hospital do Sul | OASIS</title>
+<script>
+/* Automatic seasonal display in Brasília time; independent of authentication. */
+try {
+  const parts = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo", month: "numeric", day: "numeric"
+  }).formatToParts(new Date());
+  const month = Number(parts.find(p => p.type === "month").value);
+  const day = Number(parts.find(p => p.type === "day").value);
+  if (month === 12 && day >= 15 && day <= 26) document.documentElement.classList.add("natal");
+} catch (_) { /* The institutional display remains available. */ }
+</script>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%;background:#080d18;color:#f3f7fc;font-family:system-ui,sans-serif}
@@ -29,6 +40,34 @@ a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
 @keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.025)}}
 @keyframes hint{0%,100%{opacity:.76}50%{opacity:1}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}.prompt{opacity:1}}
+
+/* Natal: original logo, no additional images, audio or external requests. */
+.natal-only {display:none}
+.natal .natal-only {display:block}
+.natal .atmosphere {opacity:.8}
+.natal a::after{content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;background:radial-gradient(ellipse at 12% 12%,#932b3a4d,transparent 50%),radial-gradient(ellipse at 85% 85%,#902b3a40,transparent 50%);opacity:.35;animation:natal-glow 12s ease-in-out infinite alternate}
+.natal .cross{color:#b6def6}
+.natal .logo-wrap{animation:breathe 5s ease-in-out infinite}
+.natal .logo-wrap img{animation:none;filter:drop-shadow(0 2px 6px #d9f3ff68) drop-shadow(0 8px 26px #4eb4e633)}
+.natal .logo-wrap::before{animation:none;background:radial-gradient(circle,#b8e5ff30,transparent 68%)}
+.logo-frost{position:absolute;inset:0;pointer-events:none;z-index:1}
+.frost-cap{position:absolute;left:var(--x);top:var(--y);width:var(--w);height:var(--h);border-radius:50% 48% 23% 35%;background:linear-gradient(180deg,#fff 45%,#e8f8ff 70%,#a9d6ef 100%);box-shadow:0 1px 4px #e3f5ff9e;transform:rotate(var(--rot,0deg));clip-path:polygon(0 35%,8% 15%,28% 9%,53% 0,75% 8%,95% 20%,100% 45%,97% 69%,88% 67%,81% 100%,72% 72%,60% 85%,50% 68%,40% 79%,27% 60%,15% 88%,5% 60%)}
+.snow{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2}
+.snowflake{position:absolute;top:-12px;left:var(--x);width:var(--size);height:var(--size);border-radius:50%;background:#ebf7ff;opacity:var(--o,.75);animation:snowfall var(--speed) linear infinite;animation-delay:var(--delay);box-shadow:0 0 5px #e7f7ff70}
+.natal-ground{position:absolute;left:0;right:0;bottom:0;height:clamp(24px,5vh,54px);z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 10% 110%,#b4d6eb29 0 60%,transparent 63%),radial-gradient(ellipse at 82% 115%,#dbf0fb26 0 55%,transparent 58%)}
+.tree{position:absolute;bottom:clamp(9px,2vh,25px);width:clamp(72px,12vw,134px);height:clamp(106px,22vh,220px);z-index:-1;pointer-events:none;opacity:.9}
+.tree-left{left:clamp(5px,4vw,75px)}
+.tree-right{right:clamp(5px,4vw,75px);transform:scale(.8);transform-origin:bottom right;opacity:.73}
+.tree::before{content:"";position:absolute;bottom:0;left:45%;width:10%;height:21%;border-radius:2px;background:#6c4d42}
+.tree::after{content:"";position:absolute;inset:9% 0 9%;clip-path:polygon(50% 0,69% 32%,62% 32%,84% 61%,74% 61%,100% 94%,0 94%,26% 61%,16% 61%,38% 32%,31% 32%);background:radial-gradient(circle at 50% 15%,#ffda82 0 2%,transparent 3%),radial-gradient(circle at 40% 44%,#ec6b79 0 3%,transparent 4%),radial-gradient(circle at 62% 60%,#ffda82 0 3%,transparent 4%),radial-gradient(circle at 31% 76%,#ec6b79 0 3%,transparent 4%),radial-gradient(circle at 69% 83%,#d9f4ff 0 3%,transparent 4%),repeating-linear-gradient(166deg,transparent 0 21%,#d9f3ffb2 22% 24%,transparent 25% 36%),linear-gradient(90deg,#143d3b,#267460 48%,#143d3b);filter:drop-shadow(0 0 10px #b3e8d43d)}
+.tree-star{position:absolute;top:0;left:50%;transform:translateX(-50%);color:#ffda82;font-size:clamp(17px,3vw,32px);text-shadow:0 0 10px #ffd99c;z-index:1;line-height:1}
+.sleigh{position:absolute;top:clamp(16px,9vh,85px);right:0;z-index:1;pointer-events:none;white-space:nowrap;font-size:clamp(17px,3vw,28px);letter-spacing:-.12em;animation:flyby 30s linear infinite;filter:drop-shadow(0 2px 7px #b6def652)}
+@keyframes snowfall{0%{transform:translate3d(0,-10px,0)}100%{transform:translate3d(var(--drift),calc(100vh + 24px),0)}}
+@keyframes natal-glow{0%,25%{opacity:.12}65%,100%{opacity:.84}}
+@keyframes flyby{0%{transform:translateX(110%);opacity:0}1%{opacity:1}35%{transform:translateX(calc(-100vw - 110%));opacity:1}36%,100%{transform:translateX(calc(-100vw - 110%));opacity:0}}
+@media(max-width:480px){.tree{opacity:.65}.tree-right{opacity:.55}.snowflake:nth-child(n+19){display:none}}
+@media(prefers-reduced-motion:reduce){.natal .snowflake{top:var(--still);opacity:.55}.natal .sleigh{right:5%;opacity:.75;transform:none}.natal a::after{opacity:.45}}
+
 </style>
 </head>
 <body>
@@ -42,8 +81,46 @@ a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
     <i class="line" style="--y:27%;--delay:-3s"></i>
     <i class="line" style="--y:74%;--delay:-7s"></i>
   </div>
+  <div class="natal-only natal-ground" aria-hidden="true"></div>
+  <div class="natal-only tree tree-left" aria-hidden="true"><span class="tree-star">✦</span></div>
+  <div class="natal-only tree tree-right" aria-hidden="true"><span class="tree-star">✦</span></div>
+  <div class="natal-only sleigh" aria-hidden="true">🦌 🦌 🦌 🛷🎅</div>
+  <div class="natal-only snow" aria-hidden="true">
+      <i class="snowflake" style="--x:7%;--still:8%;--size:2px;--speed:7s;--delay:0.0s;--drift:12px;--o:0.48"></i>
+      <i class="snowflake" style="--x:44%;--still:37%;--size:3px;--speed:14s;--delay:-2.3s;--drift:-20px;--o:0.7"></i>
+      <i class="snowflake" style="--x:81%;--still:66%;--size:4px;--speed:12s;--delay:-4.6s;--drift:28px;--o:0.88"></i>
+      <i class="snowflake" style="--x:18%;--still:95%;--size:5px;--speed:10s;--delay:-6.9s;--drift:-36px;--o:0.48"></i>
+      <i class="snowflake" style="--x:55%;--still:24%;--size:2px;--speed:8s;--delay:-0.2s;--drift:44px;--o:0.7"></i>
+      <i class="snowflake" style="--x:92%;--still:53%;--size:3px;--speed:15s;--delay:-2.5s;--drift:-12px;--o:0.88"></i>
+      <i class="snowflake" style="--x:29%;--still:82%;--size:4px;--speed:13s;--delay:-4.8s;--drift:20px;--o:0.48"></i>
+      <i class="snowflake" style="--x:66%;--still:11%;--size:5px;--speed:11s;--delay:-7.1s;--drift:-28px;--o:0.7"></i>
+      <i class="snowflake" style="--x:3%;--still:40%;--size:2px;--speed:9s;--delay:-0.4s;--drift:36px;--o:0.88"></i>
+      <i class="snowflake" style="--x:40%;--still:69%;--size:3px;--speed:7s;--delay:-2.7s;--drift:-44px;--o:0.48"></i>
+      <i class="snowflake" style="--x:77%;--still:98%;--size:4px;--speed:14s;--delay:-5.0s;--drift:12px;--o:0.7"></i>
+      <i class="snowflake" style="--x:14%;--still:27%;--size:5px;--speed:12s;--delay:-7.3s;--drift:-20px;--o:0.88"></i>
+      <i class="snowflake" style="--x:51%;--still:56%;--size:2px;--speed:10s;--delay:-0.6s;--drift:28px;--o:0.48"></i>
+      <i class="snowflake" style="--x:88%;--still:85%;--size:3px;--speed:8s;--delay:-2.9s;--drift:-36px;--o:0.7"></i>
+      <i class="snowflake" style="--x:25%;--still:14%;--size:4px;--speed:15s;--delay:-5.2s;--drift:44px;--o:0.88"></i>
+      <i class="snowflake" style="--x:62%;--still:43%;--size:5px;--speed:13s;--delay:-7.5s;--drift:-12px;--o:0.48"></i>
+      <i class="snowflake" style="--x:99%;--still:72%;--size:2px;--speed:11s;--delay:-0.8s;--drift:20px;--o:0.7"></i>
+      <i class="snowflake" style="--x:36%;--still:1%;--size:3px;--speed:9s;--delay:-3.1s;--drift:-28px;--o:0.88"></i>
+      <i class="snowflake" style="--x:73%;--still:30%;--size:4px;--speed:7s;--delay:-5.4s;--drift:36px;--o:0.48"></i>
+      <i class="snowflake" style="--x:10%;--still:59%;--size:5px;--speed:14s;--delay:-7.7s;--drift:-44px;--o:0.7"></i>
+      <i class="snowflake" style="--x:47%;--still:88%;--size:2px;--speed:12s;--delay:-1.0s;--drift:12px;--o:0.88"></i>
+      <i class="snowflake" style="--x:84%;--still:17%;--size:3px;--speed:10s;--delay:-3.3s;--drift:-20px;--o:0.48"></i>
+      <i class="snowflake" style="--x:21%;--still:46%;--size:4px;--speed:8s;--delay:-5.6s;--drift:28px;--o:0.7"></i>
+      <i class="snowflake" style="--x:58%;--still:75%;--size:5px;--speed:15s;--delay:-7.9s;--drift:-36px;--o:0.88"></i>
+  </div>
   <div class="entry">
-    <div class="logo-wrap"><img src="/logo.png" alt="Hospital do Sul"></div>
+    <div class="logo-wrap">
+      <img src="/logo.png" alt="Hospital do Sul">
+      <div class="natal-only logo-frost" aria-hidden="true">
+        <i class="frost-cap" style="--x:27.8%;--y:1.5%;--w:13.5%;--h:6%"></i>
+        <i class="frost-cap" style="--x:61%;--y:1.7%;--w:15%;--h:4.5%;--rot:-6deg"></i>
+        <i class="frost-cap" style="--x:18.8%;--y:40%;--w:2.7%;--h:6%;--rot:-17deg"></i>
+        <i class="frost-cap" style="--x:81.3%;--y:40%;--w:2.7%;--h:6%;--rot:17deg"></i>
+      </div>
+    </div>
     <span class="prompt">Clique para entrar</span>
     <p id="message" role="status" hidden></p>
   </div>
