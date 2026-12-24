@@ -498,17 +498,17 @@ const patientDocumentDefinitions = {
       ["Nome da Mãe", "nome_mae"], ["ID da Mãe", "id_mae"], ["Telefone da Mãe", "telefone_mae", "tel"], ["Idade da Mãe", "idade_mae", "number"],
       ["Nome do Pai", "nome_pai", "text", null, { required: false }], ["ID do Pai", "id_pai", "text", null, { required: false }], ["Telefone do Pai", "telefone_pai", "tel", null, { required: false }], ["Idade do Pai", "idade_pai", "number", null, { required: false }],
       ["Nome do(a) Filho(a)", "nome_filho"], ["ID do(a) Filho(a)", "id_filho"], ["Sexo do(a) Filho(a)", "sexo_filho", "select", ["Masculino", "Feminino"]], ["Data de nascimento do(a) Filho(a)", "nascimento_filho", "date"], ["Endereço / Residência", "endereco"]
-    ], extraFields: [["Parecer", "parecer", "select", ["APTOS", "INAPTOS"]], ["Observações", "observacoes", "textarea", 50]]
+    ], extraFields: [["Parecer", "parecer", "select", ["APTOS", "INAPTOS"]], ["Observações", "observacoes", "textarea", 50, { readonly: true, value: "Laudo inserido nos Documentos/Prontuários do HPSUL" }]]
   },
   weapons: {
     title: "Laudo Psicológico – Porte de Armas", template: "psicologia-porte-armas.jpg", validity: 15, kind: "psychology",
     fields: [["Nome do paciente", "nome"], ["ID do paciente", "id"], ["Data de nascimento", "nascimento", "date"], ["Sexo", "sexo", "select", ["Masculino", "Feminino"]], ["Idade", "idade", "number"], ["Telefone", "telefone", "tel"], ["Endereço", "endereco"]],
-    extraFields: [["Parecer", "parecer", "select", ["APTO", "INAPTO"]], ["Observações", "observacoes", "textarea", 50]]
+    extraFields: [["Parecer", "parecer", "select", ["APTO", "INAPTO"]], ["Observações", "observacoes", "textarea", 50, { readonly: true, value: "Laudo inserido nos Documentos/Prontuários do HPSUL" }]]
   },
   apprentice: {
     title: "Laudo Psicológico – Jovem Aprendiz", template: "psicologia-jovem-aprendiz.jpg", validity: 15, kind: "psychology",
     fields: [["Nome completo", "nome"], ["Data de nascimento", "nascimento", "date"], ["Sexo", "sexo", "select", ["Masculino", "Feminino"]], ["ID", "id"], ["Responsável legal", "responsavel"], ["ID do responsável", "id_responsavel"], ["Telefone do responsável", "telefone_responsavel", "tel"]],
-    extraFields: [["Parecer", "parecer", "select", ["APTO", "INAPTO"]], ["Observações", "observacoes", "textarea", 50]]
+    extraFields: [["Parecer", "parecer", "select", ["APTO", "INAPTO"]], ["Observações", "observacoes", "textarea", 50, { readonly: true, value: "Laudo inserido nos Documentos/Prontuários do HPSUL" }]]
   },
   birth: {
     title: "Laudo de Nascimento", template: "obstetricia-nascimento.png", validity: null, kind: "birth",
@@ -573,7 +573,7 @@ function patientFieldMarkup([label, name, type = "text", optionsOrLimit, setting
   const required = settings.required === false || type === "textarea" ? "" : "required";
   const val = settings.value || "";
   if (type === "select") return `<div class="patient-field"><label for="${id}">${label}</label><select id="${id}" name="${name}" ${required}><option value="">Selecione</option>${optionsOrLimit.map(option => `<option value="${escapeHTML(option)}">${escapeHTML(name === "medico_fonte" ? signatureDisplayName(option) : option)}</option>`).join("")}</select></div>`;
-  if (type === "textarea") return `<div class="patient-field patient-field-wide" style="grid-column:1/-1"><label for="${id}">${label} (máximo ${optionsOrLimit} caracteres)</label><textarea id="${id}" name="${name}" maxlength="${optionsOrLimit}" rows="3" style="width:100%;min-height:78px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);padding:9px 11px;font:inherit;font-size:13px"></textarea></div>`;
+  if (type === "textarea") return `<div class="patient-field patient-field-wide" style="grid-column:1/-1"><label for="${id}">${label}${settings.readonly ? "" : ` (máximo ${optionsOrLimit} caracteres)`}</label><textarea id="${id}" name="${name}" maxlength="${optionsOrLimit}" rows="3" ${settings.readonly ? "readonly" : ""} style="width:100%;min-height:78px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);padding:9px 11px;font:inherit;font-size:13px">${escapeHTML(val)}</textarea></div>`;
   return `<div class="patient-field"><label for="${id}">${label}</label><input id="${id}" name="${name}" type="${type}" ${type === "number" ? 'min="0" max="120"' : ""} ${settings.readonly ? "readonly" : ""} ${val ? `value="${escapeHTML(val)}"` : ""} ${required}></div>`;
 }
 
@@ -1138,7 +1138,7 @@ function openCertificateReprint(code){
   if(hpDocumentPerms.segunda_via_certificados!==true)return;
   const title=allTrainingCards.find(c=>trainingCode[c.key]===code)?.title||allSpecializationCards.find(c=>c.codigo===code)?.nome;
   if(!title)return;
-  const overlay=documentControlModal(title+" — 2ª VIA","Informe o ID do aluno para localizar o certificado original. Os dados não podem ser alterados.",`<form><div class="patient-fields"><div class="patient-field"><label for="hpCopyID">ID do aluno</label><input id="hpCopyID" required maxlength="30" inputmode="numeric" pattern="[0-9]{1,30}" autocomplete="off"></div><button type="button" class="patient-cancel-btn" data-copy-search>Buscar documento</button></div><p role="status" aria-live="polite" data-copy-status>Informe o ID para buscar.</p><div class="patient-form-actions"><button type="button" class="patient-cancel-btn" data-doc-close>Cancelar</button><button type="submit" class="patient-submit-btn" disabled>Gerar 2ª Via</button></div><div class="patient-form-actions" data-copy-result></div></form>`);
+  const overlay=documentControlModal(title+" — 2ª VIA","Informe o ID do aluno para localizar o certificado original. Os dados não podem ser alterados.",`<form><div class="patient-fields"><div class="patient-field"><input type="text" id="hpCopyID" aria-label="ID do aluno" style="height:41px;box-sizing:border-box" required maxlength="30" inputmode="numeric" pattern="[0-9]{1,30}" autocomplete="off"></div><div class="patient-field"><button type="button" class="patient-cancel-btn" style="height:41px;box-sizing:border-box" data-copy-search>Buscar documento</button></div><div class="patient-field" style="grid-column:1/-1"><small role="status" aria-live="polite" data-copy-status>Informe o ID para buscar.</small></div></div><div class="patient-form-actions"><button type="button" class="patient-cancel-btn" data-doc-close>Cancelar</button><button type="submit" class="patient-submit-btn" disabled>Gerar 2ª Via</button></div><div class="patient-form-actions" data-copy-result></div></form>`);
   const form=overlay.querySelector("form"),id=overlay.querySelector("#hpCopyID"),status=overlay.querySelector("[data-copy-status]"),search=overlay.querySelector("[data-copy-search]"),submit=form.querySelector("[type=submit]"),result=overlay.querySelector("[data-copy-result]");
   let revision=0,found="";
   function reset(){revision++;found="";submit.disabled=true;search.disabled=false;result.replaceChildren();if(documentControlURL){URL.revokeObjectURL(documentControlURL);documentControlURL=null;}}
@@ -1147,7 +1147,7 @@ function openCertificateReprint(code){
     if(!id.reportValidity())return;reset();const current=revision,city=id.value.trim();search.disabled=true;status.textContent="Buscando certificado original…";
     try{const d=await (await documentControlRequest({action:"certificate_reprint_lookup",curso:code,id_cidade:city})).json();
       if(documentControlOverlay!==overlay||current!==revision)return;
-      if(d.encontrado){found=city;status.textContent=d.nome+" · Conclusão: "+String(d.data_conclusao).split("-").reverse().join("/");submit.disabled=false;}else status.textContent="Nenhum certificado emitido pelo fluxo normal localizado.";
+      if(d.encontrado){found=city;status.textContent=d.nome+(d.data_conclusao?" · Conclusão: "+d.data_conclusao.split("-").reverse().join("/"):d.data_publicacao?" · Publicação original: "+d.data_publicacao.split("-").reverse().join("/"):" · Certificado original localizado");submit.disabled=false;}else status.textContent="Nenhum certificado original elegível localizado.";
     }catch(e){if(documentControlOverlay===overlay&&current===revision)status.textContent=e.message;}
     finally{if(documentControlOverlay===overlay&&current===revision)search.disabled=false;}
   });

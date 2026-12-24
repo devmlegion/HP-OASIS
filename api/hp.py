@@ -20,7 +20,7 @@ from rh_identity import synchronize as rh_synchronize, public_identity as rh_pub
 from rh_absences import absence_action
 from rh_courses import courses_action
 from rh_document_controls import (reprint_action,records_action,require_manager,clinical_reprint,
-                                  note_fields,register_record,RECORD_TYPES,REQUIRED_RECORDS)
+                                  note_fields,register_record,RECORD_TYPES,REQUIRED_RECORDS,ARCHIVE_NOTICE)
 from rh_specializations import refresh_permissions, SPECIALIZATION_FIELDS
 from rh_records import record_action,staff_board
 from rh_movements import movement_action
@@ -291,6 +291,8 @@ class handler(BaseHTTPRequestHandler):
                     if key in RECORD_TYPES:
                         allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
                         values={name:value for name,value in values.items() if name in allowed}
+                    if key in REQUIRED_RECORDS:
+                        values["observacoes"]=ARCHIVE_NOTICE
                     pdf=render_document(key,values,False,issued=issued)
                     ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=note is not None)
                     original=None

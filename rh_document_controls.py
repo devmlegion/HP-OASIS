@@ -1,5 +1,7 @@
 """Administrative certificate copies and restricted in-game patient records."""
 import re
+import hashlib
+from urllib.request import Request
 from uuid import UUID
 from datetime import datetime
 from supabase_repository import SupabaseRepository, RepositoryError
@@ -115,7 +117,9 @@ def reprint_action(payload, actor, repo=None):
         "p_responsavel": actor["discord_id"], "p_curso": code, "p_id_cidade": city})
     if data is None:
         if action.endswith("lookup"): return {"encontrado": False}
-        raise ValueError("Não existe certificado emitido pelo fluxo normal para este aluno.")
+        raise ValueError("Não existe certificado original elegível para este aluno.")
+    if isinstance(data, dict) and data.get("modo") == "arquivo_historico":
+        return historical_reprint(data, code, city, action, repo)
     if (not isinstance(data, dict) or data.get("curso_codigo") != code
         or any(not isinstance(data.get(k),str) or not data[k].strip() for k in
             ("solicitacao_id","aluno_nome","aluno_id_cidade","instrutor_nome","fonte","data_conclusao"))):
@@ -140,6 +144,40 @@ def reprint_action(payload, actor, repo=None):
         pdf = render_specialization_certificate(key,fields,title)
     if not isinstance(pdf,bytes) or not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:
         raise RepositoryError("Não foi possível reconstruir o certificado.")
+    return stamp_copy(pdf, code)
+
+def historical_reprint(data, code, city, action, repo):
+    if (code not in COURSES or data.get("curso_codigo") != code
+        or data.get("id_cidade_atual") != city
+        or not isinstance(data.get("aluno_nome"), str) or not data["aluno_nome"].strip()
+        or not isinstance(data.get("arquivo"), str)
+        or not re.fullmatch(re.escape(code)+r"-[0-9]{1,30}\.pdf",data["arquivo"])
+        or not isinstance(data.get("sha256"),str) or not re.fullmatch(r"[0-9a-f]{64}",data["sha256"])
+        or type(data.get("bytes")) is not int or not 1 <= data["bytes"] <= MAX_PDF_BYTES):
+        raise RepositoryError("Arquivo histórico inconsistente.")
+    identifier(data.get("formacao_id"))
+    for key in ("data_conclusao","data_publicacao"):
+        val=data.get(key)
+        if val is not None:
+            from datetime import date
+            try: date.fromisoformat(val)
+            except (ValueError, TypeError): raise RepositoryError("Data histórica inválida.") from None
+    if action.endswith("lookup"):
+        return {"encontrado":True,"nome":data["aluno_nome"],"data_conclusao":data.get("data_conclusao"),
+                "data_publicacao":data.get("data_publicacao")}
+    headers={"apikey":repo.key,"Accept":"application/pdf"}
+    if not repo.key.startswith("sb_secret_"):headers["Authorization"]="Bearer "+repo.key
+    req=Request(repo.url+"/storage/v1/object/authenticated/hp-certificados-historicos/"+data["arquivo"],headers=headers)
+    try:
+        with repo.opener(req,timeout=15) as resp:
+            pdf=resp.read(MAX_PDF_BYTES+1)
+    except (OSError,ValueError):
+        raise RepositoryError("Certificado histórico indisponível.") from None
+    if len(pdf)!=data["bytes"] or hashlib.sha256(pdf).hexdigest()!=data["sha256"] or not pdf.startswith(b"%PDF-"):
+        raise RepositoryError("Integridade do certificado histórico não confirmada.")
+    return stamp_copy(pdf,code)
+
+def stamp_copy(pdf,code):
     # Reuse the existing official second-copy stamp, in the free space
     # below the body and above the signatures. The original PDF artwork,
     # data, signatures and certificate record remain unchanged.
@@ -154,6 +192,8 @@ def reprint_action(payload, actor, repo=None):
         buf=BytesIO();stamp.save(buf,format="PNG")
         stamp_bytes=buf.getvalue()
     with fitz.open(stream=pdf,filetype="pdf") as doc:
+        if len(doc)!=1 or doc.is_encrypted:
+            raise RepositoryError("Formato de certificado inválido.")
         page=doc[0]
         width=90 if code in COURSES else 72
         center_y=284 if code in COURSES else 233
@@ -162,7 +202,7 @@ def reprint_action(payload, actor, repo=None):
                        page.rect.width/2+width/2,center_y+height/2)
         page.insert_image(rect,stream=stamp_bytes,overlay=True)
         metadata=doc.metadata
-        metadata["title"] += " — 2ª VIA"
+        metadata["title"] = (metadata.get("title") or "Certificado") + " — 2ª VIA"
         doc.set_metadata(metadata)
         result=doc.tobytes(garbage=4,deflate=True)
         if len(result)>MAX_PDF_BYTES:raise RepositoryError("Segunda via excede o limite de tamanho.")

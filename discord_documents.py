@@ -219,7 +219,6 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
     filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
     content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA","GAM"))
-    if details.get("prontuario") is True:content+="\nLaudo inserido nos Documentos/Prontuários do HPSUL"
     payload=document_components(content,[{"id":0,"filename":filename}])
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
