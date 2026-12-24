@@ -1986,3 +1986,15 @@ body::before { opacity: .025; }
   .mobile-catalog .training-section + .training-section { margin-top: 16px; padding-top: 14px; }
   .mobile-catalog .training-section-title { font-size: 14px; margin: 0 0 10px; }
 }
+
+/* Clinical consultation follows the existing patient form visual language. */
+#clinicalProtocolButton { margin-top:8px; }
+#clinicalProtocolStatus { margin:6px 0 0; font-size:12px; }
+#clinicalProtocolButton[hidden],#clinicalProtocolStatus[hidden] { display:none; }
+.hp-clinical-patient { font-weight:600; margin-bottom:12px; }
+.hp-clinical-questions { display:grid; grid-template-columns:1fr; gap:12px; margin-bottom:16px; }
+.hp-clinical-question { padding:12px; border:1px solid var(--border); border-radius:8px; margin-bottom:8px; }
+.hp-clinical-question textarea,.hp-clinical-archive textarea { width:100%; box-sizing:border-box; resize:vertical; }
+.hp-puzzle-answer { color:var(--text); border-left:3px solid #279463; padding:7px 10px; background:rgba(39,148,99,.08); margin:4px 0; font-size:13px; }
+.hp-clinical-archive { margin-top:8px; }
+.hp-clinical-archive summary { cursor:pointer; font-weight:600; }

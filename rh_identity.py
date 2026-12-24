@@ -103,6 +103,7 @@ def public_identity(row, actor):
     courses = (["aeromedico"] if "aero" in signatures else []) + (["socorrista","gam"] if "soc" in signatures else [])
     direction = active and role in {"diretor","diretora"} and (actor.get("rh_direction") is True or bool(signatures & {"director","directress"}))
     from rh_document_controls import manager, record_scope
+    from rh_clinical_protocols import protocol_scope
     doc_identity = {"cargo": ROLE_NAMES[role], "situacao": row["situacao"]}
     return {"nome": row["nome"], "id_cidade": row["id_cidade"], "cargo": ROLE_NAMES[role],
             "situacao": row["situacao"], "data_admissao": row.get("data_admissao"),
@@ -110,7 +111,8 @@ def public_identity(row, actor):
                            "segunda_via_certificados": manager(doc_identity),
                            "segunda_via_documentos": manager(doc_identity),
                            "prontuarios_consulta": sorted(record_scope(doc_identity)),
-                           "prontuarios_registro": sorted(record_scope(doc_identity, True)), "ficha": True,
+                           "prontuarios_registro": sorted(record_scope(doc_identity, True)),
+                           "protocolos_atendimento": sorted(protocol_scope(doc_identity)), "ficha": True,
                            "solicitar_cursos": active and professional,
                            "gestao_rh": active and role in MANAGERS,
                            "acompanhar_cursos": direction,

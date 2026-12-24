@@ -22,6 +22,7 @@ from rh_courses import courses_action
 from rh_document_controls import (reprint_action,records_action,require_manager,clinical_reprint,
                                   note_fields,register_record,RECORD_TYPES,REQUIRED_RECORDS,ARCHIVE_NOTICE)
 from rh_specializations import refresh_permissions, SPECIALIZATION_FIELDS
+from rh_clinical_protocols import protocol_action, issue_protocol, REQUIRED_PROTOCOL, verify_prenatal_history
 from rh_records import record_action,staff_board
 from rh_movements import movement_action
 from rh_admissions import admissions_action
@@ -205,6 +206,8 @@ class handler(BaseHTTPRequestHandler):
                     result=reprint_action(payload,actor)
                     if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
                     return self.json(200,result)
+                if str(payload.get("action","")).startswith("protocol_"):
+                    return self.json(200,protocol_action(payload,actor))
                 if payload.get("action") in ("prontuario_list","prontuario_complemento"):
                     return self.json(200,records_action(payload,actor))
                 if payload=={"action":"identity"}:
@@ -270,8 +273,11 @@ class handler(BaseHTTPRequestHandler):
                     pdf=render_document(key,values,True,issued=issued,reissued=datetime.now(TZ))
                     ticket=make_ticket(config,actor,key,True,pdf,values,issued)
                 else:
-                    if set(payload)-({"key","second","values","prontuario"} if key in RECORD_TYPES else {"key","second","values"}):raise ValueError("Emissão inválida.")
-                    note=note_fields(payload.get("prontuario"),required=key in REQUIRED_RECORDS) if key in RECORD_TYPES else None
+                    needs_protocol=key in REQUIRED_PROTOCOL
+                    allowed_payload={"key","second","values","atendimento_id"} if needs_protocol else ({"key","second","values","prontuario"} if key in RECORD_TYPES else {"key","second","values"})
+                    if set(payload)-allowed_payload:raise ValueError("Emissão inválida.")
+                    if needs_protocol and not payload.get("atendimento_id"):raise ValueError("Conclua o Protocolo de Atendimento Clínico antes da emissão.")
+                    note=note_fields(payload.get("prontuario"),required=key in REQUIRED_RECORDS) if key in RECORD_TYPES and not needs_protocol else None
                     values=payload.get("values")
                     validate_document_fields(key,values)
                     validate_signature_access(values,actor)
@@ -288,23 +294,32 @@ class handler(BaseHTTPRequestHandler):
                         allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
                         values={name:str(value or "").strip() for name,value in values.items() if name in allowed and isinstance(value,(str,int,float)) and not isinstance(value,bool)}
                         validate_document_fields(key,values)
-                    if key in RECORD_TYPES:
+                    if key in RECORD_TYPES or needs_protocol:
                         allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
                         values={name:value for name,value in values.items() if name in allowed}
                     if key in REQUIRED_RECORDS:
                         values["observacoes"]=ARCHIVE_NOTICE
                     pdf=render_document(key,values,False,issued=issued)
-                    ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=note is not None)
+                    ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=note is not None or needs_protocol)
                     original=None
                     if key in SECOND:
                         details=document_details(key,values,issued)
                         original={"tipo_documento":key,"id_paciente":details["patient_id"],"nome_paciente":details["patient"],"dados_originais":values,"medico_nome":details["doctor"],"medico_discord_id":actor["discord_id"],"fonte_assinatura":values["medico_fonte"],"emitido_em":issued.isoformat()}
-                    if note is not None:
+                    if needs_protocol:
+                        receipt=issue_protocol(self.current_rh(config),SupabaseRepository(),key,payload["atendimento_id"],document_details(key,values,issued),issued,values,original)
+                        if receipt.get("repetido") is True:
+                            issued=datetime.fromisoformat(receipt["emitido_em"].replace("Z","+00:00")).astimezone(TZ)
+                            pdf=render_document(key,values,False,issued=issued)
+                            ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=True)
+                    elif note is not None:
                         register_record(self.current_rh(config),SupabaseRepository(),key,document_details(key,values,issued),issued,note,original)
                     elif original is not None:
                         repo.save_emitted_document(original)
                 return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
-            if payload.get("action")=="save":validate_signature_access(payload.get("values"),actor)
+            if payload.get("action")=="save":
+                validate_signature_access(payload.get("values"),actor)
+                if route=="pregnancy":
+                    verify_prenatal_history(self.current_rh(config),SupabaseRepository(),payload.get("atendimento_id"),payload.get("values"))
             return self.json(200,history_action(route,payload,actor))
         except AuthError as e:
             return self.auth_failure(e)

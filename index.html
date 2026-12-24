@@ -66,6 +66,8 @@
       <div class="summary-watermark" aria-hidden="true"></div>
       <div class="summary-patient-action">
         <button type="button" id="insertPatientData" class="insert-patient-btn" onclick="openPatientForm()">Inserir Dados do Paciente</button>
+        <button type="button" id="clinicalProtocolButton" class="insert-patient-btn" hidden onclick="openClinicalProtocols()">Protocolo de Atendimento Clínico</button>
+        <p id="clinicalProtocolStatus" hidden role="status"></p>
         <p id="patientActionHint">Selecione uma consulta e o respectivo laudo para preencher os dados.</p>
       </div>
       <div class="summary-scroll" id="summaryList"><div class="summary-empty">Nenhum produto selecionado.</div></div>

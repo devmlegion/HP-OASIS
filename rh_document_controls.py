@@ -229,17 +229,19 @@ def records_action(payload, actor, repo=None):
     offset=payload["offset"]
     if type(offset) is not int or not 0<=offset<=100000:
         raise ValueError("Página inválida.")
-    data=repo._request("rpc/hp_prontuario_consultar",payload={
-        "p_responsavel":actor["discord_id"],"p_id_paciente":patient_id(payload["id_paciente"]),"p_offset":offset})
+    data=repo._request("rpc/hp_atendimento_prontuarios",payload={
+        "p_func":actor["discord_id"],"p_paciente":patient_id(payload["id_paciente"]),"p_offset":offset})
     if not isinstance(data,dict) or not isinstance(data.get("rows"),list) or type(data.get("mais")) is not bool:
         raise RepositoryError("Prontuário indisponível.")
     scope=record_scope(identity); write=record_scope(identity,True)
-    fields=("id","tipo_documento","id_paciente","nome_paciente","profissional_nome","laudo","observacoes","registrado_em","complemento_de")
+    from rh_clinical_protocols import protocol_scope
+    protocol_read=scope | protocol_scope(identity)
+    fields=("id","tipo_documento","id_paciente","nome_paciente","profissional_nome","laudo","observacoes","registrado_em","complemento_de","protocolo","iniciado_em","finalizado_em","atendimento")
     rows=[]
     for row in data["rows"]:
-        if (not isinstance(row,dict) or row.get("tipo_documento") not in scope
+        if (not isinstance(row,dict) or row.get("tipo_documento") not in (protocol_read if row.get("protocolo") is True else scope)
             or row.get("id_paciente") != patient_id(payload["id_paciente"])):
             raise RepositoryError("Registro de prontuário divergente.")
         identifier(row["id"])
-        rows.append({**{k:row.get(k) for k in fields},"pode_complementar":row["tipo_documento"] in write})
+        rows.append({**{k:row.get(k) for k in fields},"pode_complementar":row.get("protocolo") is not True and row["tipo_documento"] in write})
     return {"rows":rows,"mais":data["mais"]}
