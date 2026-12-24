@@ -51,7 +51,8 @@ a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
 .natal .logo-wrap img{animation:none;filter:drop-shadow(0 2px 6px #d9f3ff68) drop-shadow(0 8px 26px #4eb4e633)}
 .natal .logo-wrap::before{animation:none;background:radial-gradient(circle,#b8e5ff30,transparent 68%)}
 .logo-frost{position:absolute;inset:0;pointer-events:none;z-index:1}
-.frost-cap{position:absolute;left:var(--x);top:var(--y);width:var(--w);height:var(--h);border-radius:50% 48% 23% 35%;background:linear-gradient(180deg,#fff 45%,#e8f8ff 70%,#a9d6ef 100%);box-shadow:0 1px 4px #e3f5ff9e;transform:rotate(var(--rot,0deg));clip-path:polygon(0 35%,8% 15%,28% 9%,53% 0,75% 8%,95% 20%,100% 45%,97% 69%,88% 67%,81% 100%,72% 72%,60% 85%,50% 68%,40% 79%,27% 60%,15% 88%,5% 60%)}
+.frost-cap{position:absolute;left:var(--x);top:var(--y);width:var(--w);height:var(--h);border-radius:50% 48% 23% 35%;background:linear-gradient(180deg,#fff 40%,#ecfaff 63%,#bbdff4 87%,#91c4e2 100%);filter:drop-shadow(0 1px 2px #dff4ffb0);transform:rotate(var(--rot,0deg));clip-path:polygon(0 35%,6% 17%,15% 9%,27% 12%,40% 0,54% 5%,66% 0,78% 9%,92% 13%,100% 40%,98% 64%,89% 65%,84% 98%,76% 67%,68% 80%,61% 68%,54% 100%,47% 69%,39% 84%,31% 65%,22% 95%,15% 62%,7% 75%,0 60%)}
+.frost-rail{border-radius:50% 48% 23% 35%;background:linear-gradient(180deg,#fff 36%,#e8f9ff 64%,#b3d9f1 100%);filter:drop-shadow(0 1px 2px #dbf4ffad)}
 .snow{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2}
 .snowflake{position:absolute;top:-12px;left:var(--x);width:var(--size);height:var(--size);border-radius:50%;background:#ebf7ff;opacity:var(--o,.75);animation:snowfall var(--speed) linear infinite;animation-delay:var(--delay);box-shadow:0 0 5px #e7f7ff70}
 .natal-ground{position:absolute;left:0;right:0;bottom:0;height:clamp(24px,5vh,54px);z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 10% 110%,#b4d6eb29 0 60%,transparent 63%),radial-gradient(ellipse at 82% 115%,#dbf0fb26 0 55%,transparent 58%)}
@@ -61,12 +62,15 @@ a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
 .tree::before{content:"";position:absolute;bottom:0;left:45%;width:10%;height:21%;border-radius:2px;background:#6c4d42}
 .tree::after{content:"";position:absolute;inset:9% 0 9%;clip-path:polygon(50% 0,69% 32%,62% 32%,84% 61%,74% 61%,100% 94%,0 94%,26% 61%,16% 61%,38% 32%,31% 32%);background:radial-gradient(circle at 50% 15%,#ffda82 0 2%,transparent 3%),radial-gradient(circle at 40% 44%,#ec6b79 0 3%,transparent 4%),radial-gradient(circle at 62% 60%,#ffda82 0 3%,transparent 4%),radial-gradient(circle at 31% 76%,#ec6b79 0 3%,transparent 4%),radial-gradient(circle at 69% 83%,#d9f4ff 0 3%,transparent 4%),repeating-linear-gradient(166deg,transparent 0 21%,#d9f3ffb2 22% 24%,transparent 25% 36%),linear-gradient(90deg,#143d3b,#267460 48%,#143d3b);filter:drop-shadow(0 0 10px #b3e8d43d)}
 .tree-star{position:absolute;top:0;left:50%;transform:translateX(-50%);color:#ffda82;font-size:clamp(17px,3vw,32px);text-shadow:0 0 10px #ffd99c;z-index:1;line-height:1}
-.sleigh{position:absolute;top:clamp(16px,9vh,85px);right:0;z-index:1;pointer-events:none;white-space:nowrap;font-size:clamp(17px,3vw,28px);letter-spacing:-.12em;animation:flyby 30s linear infinite;filter:drop-shadow(0 2px 7px #b6def652)}
+.sleigh{position:absolute;top:clamp(16px,9vh,85px);right:0;z-index:1;pointer-events:none;white-space:nowrap;font-size:clamp(17px,3vw,28px);letter-spacing:-.08em;animation:flyby 30s linear infinite;filter:drop-shadow(0 2px 7px #b6def652)}
+.sleigh-track{display:inline-flex;align-items:center;gap:clamp(8px,2vw,18px);white-space:nowrap}
+.sleigh-greeting{font-size:clamp(12px,2.1vw,23px);letter-spacing:.045em;font-weight:800;color:#fff6ef;text-shadow:0 1px 4px #9d1229,0 0 9px #ff566b,0 0 16px #ff304a}
+
 @keyframes snowfall{0%{transform:translate3d(0,-10px,0)}100%{transform:translate3d(var(--drift),calc(100vh + 24px),0)}}
 @keyframes natal-glow{0%,25%{opacity:.12}65%,100%{opacity:.84}}
 @keyframes flyby{0%{transform:translateX(110%);opacity:0}1%{opacity:1}35%{transform:translateX(calc(-100vw - 110%));opacity:1}36%,100%{transform:translateX(calc(-100vw - 110%));opacity:0}}
 @media(max-width:480px){.tree{opacity:.65}.tree-right{opacity:.55}.snowflake:nth-child(n+19){display:none}}
-@media(prefers-reduced-motion:reduce){.natal .snowflake{top:var(--still);opacity:.55}.natal .sleigh{right:5%;opacity:.75;transform:none}.natal a::after{opacity:.45}}
+@media(prefers-reduced-motion:reduce){.natal .snowflake{top:var(--still);opacity:.55}.natal .sleigh{right:0;left:0;opacity:.92;transform:none;text-align:center}.natal .sleigh-track{display:flex;justify-content:center;flex-wrap:wrap;white-space:normal;gap:5px;padding:0 8px}.natal a::after{opacity:.45}}
 
 </style>
 </head>
@@ -84,7 +88,7 @@ a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
   <div class="natal-only natal-ground" aria-hidden="true"></div>
   <div class="natal-only tree tree-left" aria-hidden="true"><span class="tree-star">✦</span></div>
   <div class="natal-only tree tree-right" aria-hidden="true"><span class="tree-star">✦</span></div>
-  <div class="natal-only sleigh" aria-hidden="true">🦌 🦌 🦌 🛷🎅</div>
+  <div class="natal-only sleigh" aria-hidden="true"><span class="sleigh-track"><span>🦌 🦌 🦌 🛷🎅</span><span class="sleigh-greeting">FELIZ NATAL A TODOS !! HO HOO HOOOO</span></span></div>
   <div class="natal-only snow" aria-hidden="true">
       <i class="snowflake" style="--x:7%;--still:8%;--size:2px;--speed:7s;--delay:0.0s;--drift:12px;--o:0.48"></i>
       <i class="snowflake" style="--x:44%;--still:37%;--size:3px;--speed:14s;--delay:-2.3s;--drift:-20px;--o:0.7"></i>
@@ -115,10 +119,23 @@ a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
     <div class="logo-wrap">
       <img src="/logo.png" alt="Hospital do Sul">
       <div class="natal-only logo-frost" aria-hidden="true">
-        <i class="frost-cap" style="--x:27.8%;--y:1.5%;--w:13.5%;--h:6%"></i>
-        <i class="frost-cap" style="--x:61%;--y:1.7%;--w:15%;--h:4.5%;--rot:-6deg"></i>
-        <i class="frost-cap" style="--x:18.8%;--y:40%;--w:2.7%;--h:6%;--rot:-17deg"></i>
-        <i class="frost-cap" style="--x:81.3%;--y:40%;--w:2.7%;--h:6%;--rot:17deg"></i>
+        <!-- Thicker caps follow the original H, S and ECG strokes, without changing the image. -->
+        <i class="frost-cap" style="--x:27.3%;--y:-1%;--w:14.5%;--h:10%"></i>
+        <i class="frost-cap" style="--x:61%;--y:-1.5%;--w:15.7%;--h:8%;--rot:-5deg"></i>
+        <i class="frost-cap" style="--x:39.8%;--y:35%;--w:8.5%;--h:7%;--rot:0deg"></i>
+        <i class="frost-cap" style="--x:55.7%;--y:32.9%;--w:11.5%;--h:7.5%;--rot:2deg"></i>
+        <!-- Snow banks on the horizontal ends of the ECG. -->
+        <i class="frost-cap frost-rail" style="--x:.6%;--y:62%;--w:13.7%;--h:7.8%"></i>
+        <i class="frost-cap frost-rail" style="--x:24.8%;--y:61.9%;--w:3.5%;--h:7.5%"></i>
+        <i class="frost-cap frost-rail" style="--x:75.2%;--y:61.9%;--w:3.2%;--h:7.5%"></i>
+        <i class="frost-cap frost-rail" style="--x:89.1%;--y:62%;--w:10.6%;--h:7.8%"></i>
+        <!-- Accumulations on the small and large pulse peaks. -->
+        <i class="frost-cap" style="--x:13.2%;--y:56.1%;--w:2.8%;--h:8%;--rot:-12deg"></i>
+        <i class="frost-cap" style="--x:18.1%;--y:37.2%;--w:3.5%;--h:12%;--rot:-12deg"></i>
+        <i class="frost-cap" style="--x:22.5%;--y:57%;--w:3%;--h:8.7%;--rot:9deg"></i>
+        <i class="frost-cap" style="--x:77.1%;--y:56.1%;--w:2.8%;--h:8%;--rot:-12deg"></i>
+        <i class="frost-cap" style="--x:80.7%;--y:37.2%;--w:3.5%;--h:12%;--rot:12deg"></i>
+        <i class="frost-cap" style="--x:86.3%;--y:57%;--w:3%;--h:8.7%;--rot:9deg"></i>
       </div>
     </div>
     <span class="prompt">Clique para entrar</span>
