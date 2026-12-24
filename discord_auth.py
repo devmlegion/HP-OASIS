@@ -11,7 +11,7 @@ from specialty_fonts import ENV_ROLES
 DISCORD="https://discord.com/api/v10"
 SESSION_COOKIE="__Host-hp_session"
 STATE_COOKIE="__Host-hp_oauth_state"
-SESSION_SECONDS=7200
+SESSION_SECONDS=7*24*60*60
 ROLE_CHECK_SECONDS=300
 STATE_SECONDS=600
 
@@ -80,7 +80,7 @@ def read_cookie(header,name):
     except Exception:return ""
 
 def cookie(name,value,max_age=None):
-    # The session cookie deliberately has no Expires or Max-Age.
+    # Session persistence is set explicitly by session_cookie; OAuth state keeps its short lifetime.
     result=f"{name}={value}; Path=/; Secure; HttpOnly; SameSite=Lax"
     if max_age is not None:result+=f"; Max-Age={max_age}"
     return result
@@ -105,13 +105,15 @@ def cached_member(data):
         return {"_rh_nickname":nick,"_rh_roles":roles}
     except (ValueError,TypeError,zlib.error):return None
 
-def session_cookie(config,data):
+def session_cookie(config,data,now=None):
+    now=int(time.time()) if now is None else int(now)
+    max_age=max(0,min(SESSION_SECONDS,data["expires"]-now))
     # Do not make a browser reject login due to an unusually large guild role list.
-    value=cookie(SESSION_COOKIE,seal(config,data))
+    value=cookie(SESSION_COOKIE,seal(config,data),max_age)
     if len(value.encode())>3900:
         data=dict(data)
         data.pop("rh_roles_cache",None);data.pop("rh_nickname_cache",None)
-        value=cookie(SESSION_COOKIE,seal(config,data))
+        value=cookie(SESSION_COOKIE,seal(config,data),max_age)
     return value
 
 def authorize(config,now=None):
@@ -217,14 +219,14 @@ def callback(config,params,cookie_header,opener=urlopen,now=None):
     # Use the same verified membership response; no extra Discord request at login.
     from rh_identity import synchronize_login
     synchronize_login(actor)
-    return session_cookie(config,data),cookie(STATE_COOKIE,"",0)
+    return session_cookie(config,data,checked_at),cookie(STATE_COOKIE,"",0)
 
-def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None,include_member=False):
+def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None,include_member=False,force_recheck=False):
     clock_override=now
     now=int(time.time()) if now is None else int(now)
     data=unseal(config,read_cookie(cookie_header,SESSION_COOKIE),"session",now)
     checked=data.get("checked_at")
-    fresh=(type(checked) is int and 0<=now-checked<ROLE_CHECK_SECONDS
+    fresh=(not force_recheck and type(checked) is int and 0<=now-checked<ROLE_CHECK_SECONDS
            and data.get("guild_id")==config.guild_id and data.get("role_id")==config.role_id
            and data.get("limited_role_id")==config.limited_role_id
            and data.get("director_role_id")==config.director_role_id
@@ -247,7 +249,7 @@ def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None
         data.update(name=actor["name"],checked_at=checked,guild_id=config.guild_id,role_id=config.role_id,limited_role_id=config.limited_role_id,director_role_id=config.director_role_id,directress_role_id=config.directress_role_id,specialty_role_ids=dict(config.specialty_role_ids),signature_roles=actor["signature_roles"],rh_direction=actor["rh_direction"],access=actor["access"])
         cache_member(data,actor)
         # Renew the signed/encrypted authorization proof, not the session lifetime.
-        if renew is not None:renew(session_cookie(config,data))
+        if renew is not None:renew(session_cookie(config,data,checked))
     elif include_member:
         actor.update(member)
     # Only RH server-side callers may read the verified member details (up to five minutes old).

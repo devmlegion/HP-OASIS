@@ -6,7 +6,7 @@ import json,sys,re
 
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
-from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESSION_COOKIE,STATE_COOKIE,unseal
+from discord_auth import Config,AuthError,authorize,callback,session,cookie,SESSION_COOKIE,STATE_COOKIE,unseal,read_cookie
 from render_document import render_document,TZ,STYLES,SECOND,MAPS
 from datetime import datetime
 from history_service import history_action
@@ -144,6 +144,18 @@ class handler(BaseHTTPRequestHandler):
         try:
             config=Config.load()
             if route=="login":
+                header=self.headers.get("Cookie","")
+                if read_cookie(header,SESSION_COOKIE):
+                    try:
+                        # Validate the encrypted session and current Discord roles on re-entry.
+                        session(config,header,force_recheck=True,
+                            renew=lambda value:setattr(self,"_renewed_session_cookie",value))
+                    except AuthError as e:
+                        if e.status!=401:raise
+                        # Expired/invalid local session: start a new OAuth round-trip.
+                        location,c=authorize(config)
+                        return self.redir(location,[cookie(SESSION_COOKIE,"",0),c])
+                    return self.redir("/painel")
                 location,c=authorize(config);return self.redir(location,[c])
             if route=="callback":
                 cookies=callback(config,params,self.headers.get("Cookie",""))
