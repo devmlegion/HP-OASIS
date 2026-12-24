@@ -395,6 +395,8 @@ def courses_action(payload,actor,repo=None,current=None):
         return {"identity":identity,"cursos":course_options(repo,uid,available)+[r for r in spec_options if not r["disponivel"]],"hoje":current.astimezone(TZ).date().isoformat(),
             "rows":[course_view(r,current,actor,identity,repo) for r in rows[:PAGE]],"next_offset":offset+PAGE if len(rows)>PAGE else None}
     code=payload.get("curso")
+    if isinstance(code,str) and any(c["codigo"]==code and c["situacao"]=="habilitacao_institucional" for c in spec_options):
+        raise PermissionError("Você já possui habilitação institucional nesta especialização.")
     if not isinstance(code,str) or code not in {r["codigo"] for r in available}:
         raise ValueError("Curso indisponível.")
     requested=local_datetime(payload.get("pretendido"))

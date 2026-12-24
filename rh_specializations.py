@@ -135,11 +135,25 @@ def refresh_permissions(identity, repo, actor=None):
     for key in ("especializacoes_aluno","especializacoes_gestao"):
         try: perms[key]=availability(repo,perms.get(key,[]))
         except RepositoryError: perms[key]=[{**c,"disponivel":False,"situacao":"em_breve"} for c in perms.get(key,[])]
+    uid=(actor or {}).get("discord_id")
+    direction_role={"Diretor":"diretor","Diretora":"diretora"}.get(identity.get("cargo"))
+    # Recognition is attached to the person, not to their current job title.
+    # The institutional recognition model currently supports the two founders.
+    recognition_role=next((role for role,person in FOUNDING_DIRECTION.items() if person==uid),direction_role)
+    codes=set()
+    if recognition_role:
+        try:
+            codes=institutional_courses(repo,uid,recognition_role)
+        except RepositoryError:
+            # Do not allow requests when existing institutional rights cannot be checked.
+            perms["especializacoes_aluno"]=[{**c,"disponivel":False,"situacao":"revisao_habilitacao"}
+                                          for c in perms["especializacoes_aluno"]]
+        else:
+            perms["especializacoes_aluno"]=[{**c,"disponivel":False,"situacao":"habilitacao_institucional"}
+                                          if c["codigo"] in codes else c for c in perms["especializacoes_aluno"]]
     if perms.get("acompanhar_cursos"):
-        role={"Diretor":"diretor","Diretora":"diretora"}.get(identity.get("cargo"))
-        try: codes=institutional_courses(repo,(actor or {}).get("discord_id"),role)
-        except RepositoryError: codes=set()
-        perms["especializacoes_instrutor"]=[c for c in perms["especializacoes_gestao"] if c["codigo"] in codes]
+        perms["especializacoes_instrutor"]=[c for c in perms["especializacoes_gestao"]
+                                            if direction_role==recognition_role and c["codigo"] in codes]
     else:
         perms["especializacoes_instrutor"]=list(perms["especializacoes_gestao"])
     return identity
