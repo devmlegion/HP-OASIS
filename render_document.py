@@ -83,6 +83,7 @@ def render_document(key, values, second=False, issued=None, reissued=None):
             page.insert_image(fitz.Rect(cx-w/2,cy-h/2,cx+w/2,cy+h/2),stream=buf.getvalue(),overlay=True)
         for field, f in m["fields"].items():
             value=values.get(field,"");style=f["font"];rgb=f["color"]
+            if key=="vaccination" and field in ("tipo_sanguineo","alergias") and value:value="[ "+value+" ]"
             if field.startswith("vacina_medico_"):
                 idx=field.split("_")[-1];style=STYLES.get(values.get("vacina_fonte_"+idx), "manuscrita");rgb=0
             if field=="resultado" or field.startswith("gest_exame_resultado_"):
@@ -129,10 +130,13 @@ def render_selected(key,values,second=False,issued=None):
     """Return each separate PDF, including the optional prenatal card."""
     if key=="prenatal":
         choice=values.get("ultrassom")
-        if choice not in ("3 meses","6 meses"): raise ValueError("Escolha apenas um ultrassom.")
-        k="ultra3" if choice=="3 meses" else "ultra6"
-        docs=[(k,render_document(k,values,False,issued))]
+        if choice not in ("3 meses","6 meses","Sem ultrassonografia"): raise ValueError("Escolha a ultrassonografia ou a carteirinha.")
+        docs=[]
+        if choice in ("3 meses","6 meses"):
+            k="ultra3" if choice=="3 meses" else "ultra6"
+            docs.append((k,render_document(k,values,False,issued)))
         if values.get("carteirinha_gestante")=="Sim":
             docs.append(("gestante",render_document("gestante",values,False,issued)))
+        if not docs:raise ValueError("Selecione um documento de pré-natal.")
         return docs
     return [(key,render_document(key,values,second,issued))]

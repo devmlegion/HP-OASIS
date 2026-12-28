@@ -139,6 +139,16 @@
       "font": "R",
       "color": "#395564",
       "align": "center"
+    },
+    {
+      "field": "tipagem_display",
+      "x": 244,
+      "y": 188.399,
+      "size": 8.74,
+      "width": 95,
+      "font": "R",
+      "color": "#173140",
+      "align": "left"
     }
   ],
   "urine": [

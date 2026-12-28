@@ -7,6 +7,7 @@ from urllib.error import HTTPError, URLError
 from http.cookies import SimpleCookie
 from cryptography.fernet import Fernet, InvalidToken
 from specialty_fonts import ENV_ROLES
+from uuid import uuid4
 
 DISCORD="https://discord.com/api/v10"
 SESSION_COOKIE="__Host-hp_session"
@@ -211,20 +212,76 @@ def callback(config,params,cookie_header,opener=urlopen,now=None):
     token=oauth.get("access_token")
     if not token or oauth.get("token_type","").lower()!="bearer":raise AuthError("Discord não retornou uma sessão válida.")
     actor=verify_membership(config,token,opener)
-    expires=now+min(SESSION_SECONDS,int(oauth.get("expires_in",SESSION_SECONDS)))
+    access_expires=now+int(oauth.get("expires_in",SESSION_SECONDS))
+    refresh_token=oauth.get("refresh_token")
+    if not isinstance(refresh_token,str) or not refresh_token or len(refresh_token)>2048:refresh_token=None
+    expires=now+SESSION_SECONDS if refresh_token else min(now+SESSION_SECONDS,access_expires)
     checked_at=int(time.time()) if clock_override is None else now
-    if expires<=checked_at:raise AuthError("Sessão Discord expirada.")
+    if access_expires<=checked_at or expires<=checked_at:raise AuthError("Sessão Discord expirada.")
     data={"purpose":"session","token":token,"discord_id":actor["discord_id"],"name":actor["name"],"expires":expires,"checked_at":checked_at,"guild_id":config.guild_id,"role_id":config.role_id,"limited_role_id":config.limited_role_id,"director_role_id":config.director_role_id,"directress_role_id":config.directress_role_id,"specialty_role_ids":dict(config.specialty_role_ids),"signature_roles":actor["signature_roles"],"rh_direction":actor["rh_direction"],"access":actor["access"]}
+    if refresh_token:data.update(refresh_token=refresh_token,access_expires=access_expires)
     cache_member(data,actor)
     # Use the same verified membership response; no extra Discord request at login.
     from rh_identity import synchronize_login
     synchronize_login(actor)
     return session_cookie(config,data,checked_at),cookie(STATE_COOKIE,"",0)
 
+def renew_oauth(config,data,now,opener=urlopen,repo=None):
+    """Single-use refresh token rotation, coordinated by the already-installed RPCs."""
+    from supabase_repository import SupabaseRepository,RepositoryError
+    original=data.get("refresh_token")
+    if not isinstance(original,str) or not original:raise AuthError("Sessão expirada.")
+    key=hashlib.sha256(original.encode()).hexdigest()
+    try:repo=repo or SupabaseRepository()
+    except RepositoryError:raise AuthError("Renovação temporariamente indisponível.",503,3) from None
+    args={"p_chave":key,"p_token":str(uuid4())}
+    try:claim=repo._request("rpc/hp_oauth_refresh_claim_v1",payload=args)
+    except RepositoryError:raise AuthError("Renovação temporariamente indisponível.",503,3) from None
+    if not isinstance(claim,dict):raise AuthError("Renovação temporariamente indisponível.",503,3)
+    state=claim.get("estado")
+    if state=="ocupado":raise AuthError("Renovação em andamento.",503,2)
+    if state=="invalido":raise AuthError("Sessão expirada.")
+    if state=="concluido":
+        try:
+            result=unseal(config,claim.get("resultado"),"oauth_refresh",now)
+            if result.get("discord_id")!=data["discord_id"] or result.get("source_key")!=key:raise AuthError("Sessão inválida.")
+        except AuthError:raise AuthError("Sessão expirada.") from None
+    elif state=="reservado":
+        def finish(outcome=None,retry=False):
+            try:ok=repo._request("rpc/hp_oauth_refresh_finish_v1",payload={**args,"p_resultado":outcome,"p_retry":retry})
+            except RepositoryError:raise AuthError("Renovação não confirmada. Aguarde.",503,3) from None
+            if ok is not True:raise AuthError("Renovação não confirmada. Aguarde.",503,3)
+        try:
+            oauth=discord_json("/oauth2/token",form={"client_id":config.client_id,"client_secret":config.client_secret,"grant_type":"refresh_token","refresh_token":original},opener=opener)
+        except AuthError as exc:
+            # Retry only a clearly rate-limited request. A transport failure might have consumed the refresh token.
+            finish(retry=exc.retry_after is not None)
+            if exc.status==403:raise AuthError("Sessão Discord expirada.") from None
+            raise
+        try:
+            access=oauth["access_token"];refresh=oauth["refresh_token"];life=int(oauth["expires_in"])
+            if not isinstance(access,str) or not access or len(access)>2048 or not isinstance(refresh,str) or not refresh or len(refresh)>2048 or oauth.get("token_type","").lower()!="bearer" or not 0<life<=90*86400:raise ValueError()
+            result={"purpose":"oauth_refresh","discord_id":data["discord_id"],"source_key":key,"token":access,"refresh_token":refresh,"access_expires":now+life,"expires":now+SESSION_SECONDS}
+            encrypted=seal(config,result)
+            if len(encrypted)>8192:raise ValueError()
+        except (KeyError,ValueError,TypeError,AttributeError):
+            finish();raise AuthError("Discord não retornou uma renovação válida.") from None
+        finish(encrypted)
+    else:raise AuthError("Renovação temporariamente indisponível.",503,3)
+    if not isinstance(result.get("token"),str) or not isinstance(result.get("refresh_token"),str) or type(result.get("access_expires")) is not int or result["access_expires"]<=now:
+        raise AuthError("Sessão expirada.")
+    data.update({k:result[k] for k in ("token","refresh_token","access_expires","expires")})
+    data["checked_at"]=0
+    data.pop("rh_roles_cache",None);data.pop("rh_nickname_cache",None)
+    return data
+
 def session(config,cookie_header,opener=urlopen,now=None,recheck=True,renew=None,include_member=False,force_recheck=False):
     clock_override=now
     now=int(time.time()) if now is None else int(now)
     data=unseal(config,read_cookie(cookie_header,SESSION_COOKIE),"session",now)
+    if data.get("refresh_token") and type(data.get("access_expires")) is int and now+60>=data["access_expires"]:
+        data=renew_oauth(config,data,now,opener)
+        force_recheck=True
     checked=data.get("checked_at")
     fresh=(not force_recheck and type(checked) is int and 0<=now-checked<ROLE_CHECK_SECONDS
            and data.get("guild_id")==config.guild_id and data.get("role_id")==config.role_id

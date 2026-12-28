@@ -1195,6 +1195,24 @@
         "align": "center",
         "font": "manuscrita",
         "color": 1059395
+      },
+      "tipo_sanguineo": {
+        "x": 350,
+        "y": 197,
+        "size": 11,
+        "maxWidth": 140,
+        "align": "center",
+        "font": "bold",
+        "color": 1518651
+      },
+      "alergias": {
+        "x": 600,
+        "y": 197,
+        "size": 11,
+        "maxWidth": 260,
+        "align": "center",
+        "font": "bold",
+        "color": 1518651
       }
     },
     "width": 841.8897705078125,

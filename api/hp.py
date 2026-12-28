@@ -2,7 +2,7 @@
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
-import json,sys,re
+import json,sys,re,os
 
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
@@ -13,7 +13,7 @@ from history_service import history_action
 from repasse_service import finance_action
 from supabase_repository import RepositoryError,CatalogConflict,SupabaseRepository
 from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details,send_training_failure
-from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES
+from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES,BLOOD_TYPES
 from training_documents import COURSES,render_certificate,validate_fields as validate_training,gam_template_ready
 from specialty_fonts import signature_options as role_signature_options,course_fonts
 from rh_identity import synchronize as rh_synchronize, public_identity as rh_public_identity
@@ -22,18 +22,27 @@ from rh_courses import courses_action
 from rh_document_controls import (reprint_action,records_action,require_manager,clinical_reprint,
                                   note_fields,register_record,RECORD_TYPES,REQUIRED_RECORDS,ARCHIVE_NOTICE)
 from rh_specializations import refresh_permissions, SPECIALIZATION_FIELDS
-from rh_clinical_protocols import protocol_action, issue_protocol, REQUIRED_PROTOCOL, verify_prenatal_history
+from rh_clinical_protocols import protocol_action, issue_protocol, REQUIRED_PROTOCOL, verify_prenatal_history, verify_care_history, protocol_scope, patient_profile
 from rh_records import record_action,staff_board
 from rh_movements import movement_action
 from rh_admissions import admissions_action
+from rh_progression import progression_action
+import rh_cmo
 from rh_presence import presence_action,grant as presence_grant,authorize as presence_authorize
+
+def homologacao():
+    return (os.environ.get("VERCEL_ENV")=="preview" or os.environ.get("HP_HOMOLOGACAO")=="1")
+
+def exigir_direcao_homologacao(actor):
+    if homologacao() and actor.get("rh_direction") is not True:
+        raise PermissionError("Homologação exclusiva da Direção.")
 
 ROUTES={
     "/painel":"panel","/script.js":"script","/style.css":"style",
     "/api/auth/login":"login","/api/auth/callback":"callback",
     "/api/auth/session":"session","/api/auth/logout":"logout",
     "/api/documents/generate":"pdf","/api/documents/send":"send","/api/records/vaccination":"vaccination",
-    "/api/records/pregnancy":"pregnancy","/api/repasse":"repasse","/api/rh":"rh","/api/rh/presence":"presence"
+    "/api/records/pregnancy":"pregnancy","/api/repasse":"repasse","/api/rh":"rh","/api/rh/presence":"presence","/api/rh/cmo":"cmo"
 }
 # Match the required fields in the panel; clients cannot bypass them with a direct API call.
 REQUIRED_FIELDS={
@@ -131,13 +140,14 @@ class handler(BaseHTTPRequestHandler):
         return self.reply(e.status,json.dumps(data,ensure_ascii=False),cookies=[cookie(SESSION_COOKIE,"",0)] if e.status in (401,403) else (),extra_headers=headers)
     def redir(self,location,cookies=()):
         self.reply(303,cookies=cookies,location=location)
+    def session_header(self):
+        pending=getattr(self,"_renewed_session_cookie",None)
+        return pending.split(";",1)[0] if pending else self.headers.get("Cookie","")
     def current(self,config,recheck=True):
-        self._renewed_session_cookie=None
-        return session(config,self.headers.get("Cookie",""),recheck=recheck,
+        return session(config,self.session_header(),recheck=recheck,
                        renew=lambda value:setattr(self,"_renewed_session_cookie",value))
     def current_rh(self,config):
-        self._renewed_session_cookie=None
-        return session(config,self.headers.get("Cookie",""),include_member=True,
+        return session(config,self.session_header(),include_member=True,
                        renew=lambda value:setattr(self,"_renewed_session_cookie",value))
     def do_GET(self):
         route,params=self.route()
@@ -162,6 +172,18 @@ class handler(BaseHTTPRequestHandler):
                 return self.redir("/painel",cookies)
             if route in ("panel","script","style"):
                 actor=self.current(config)
+                exigir_direcao_homologacao(actor)
+                if homologacao() and route=="panel" and params.get("homologacao")!="1":
+                    return self.reply(200,rh_cmo.gate(self.current_rh(config),preview_mode=True),"text/html; charset=utf-8")
+                if not homologacao() and route in ("panel","script"):
+                    repo=SupabaseRepository()
+                    record=rh_cmo.signed(actor,repo)
+                    if not record:
+                        if route=="script":return self.json(403,{"message":"Assine o regulamento oficial."})
+                        return self.reply(200,rh_cmo.gate(self.current_rh(config),repo),"text/html; charset=utf-8")
+                    if route=="panel" and not record.get("publicado_em") and not record.get("entrega_incerta"):
+                        try:rh_cmo.delivery(repo,actor,record)
+                        except RepositoryError:pass
                 filenames={"panel":("index.html","text/html; charset=utf-8"),"script":("script.js","text/javascript; charset=utf-8"),"style":("style.css","text/css; charset=utf-8")}
                 filename,ctype=filenames[route]
                 source=(ROOT/filename).read_text(encoding="utf-8")
@@ -176,6 +198,8 @@ class handler(BaseHTTPRequestHandler):
             if route in ("login","callback","panel"):
                 return self.redir("/?erro="+("indisponivel" if e.status==503 else "acesso")+("&aguarde="+str(e.retry_after) if e.retry_after is not None else ""),[expired,cookie(STATE_COOKIE,"",0)] if e.status!=503 else [cookie(STATE_COOKIE,"",0)])
             return self.auth_failure(e)
+        except PermissionError as e:return self.json(403,{"message":str(e)})
+        except RepositoryError as e:return self.json(503,{"message":str(e)})
         except Exception:
             return self.json(500,{"message":"Não foi possível concluir a solicitação."})
     def do_POST(self):
@@ -186,9 +210,12 @@ class handler(BaseHTTPRequestHandler):
                 return self.json(403,{"message":"Origem da solicitação não autorizada."})
             if route=="logout":
                 return self.json(200,{"ok":True},[cookie(SESSION_COOKIE,"",0)])
-            actor=self.current_rh(config) if route=="rh" else self.current(config)
-            if route not in ("pdf","send","vaccination","pregnancy","repasse","rh","presence"):
+            actor=self.current_rh(config) if route in ("rh","cmo") else self.current(config)
+            if route not in ("pdf","send","vaccination","pregnancy","repasse","rh","presence","cmo"):
                 return self.json(404,{"message":"Rota não encontrada."})
+            exigir_direcao_homologacao(actor)
+            if homologacao() and route=="send":raise PermissionError("Publicação no Discord bloqueada na homologação.")
+            if route!="cmo" and not homologacao():rh_cmo.require_signed(actor)
             if route in ("vaccination","pregnancy") and actor["access"]!="admin":
                 return self.json(403,{"message":"Operação exclusiva do cargo AdministrativoHP."})
             if route=="repasse" and actor["access"] not in ("admin","pharmacy"):
@@ -209,6 +236,8 @@ class handler(BaseHTTPRequestHandler):
                 raise ValueError("Formato de dados inválido.")
             payload=json.loads(self.rfile.read(n))
             if not isinstance(payload,dict):raise ValueError("Dados inválidos.")
+            if route=="cmo":
+                return self.json(200,rh_cmo.action(payload,actor,preview_mode=homologacao()))
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
@@ -233,6 +262,8 @@ class handler(BaseHTTPRequestHandler):
                     return self.json(200,result)
                 if payload.get("action") in ("admissions_list","admissions_ack"):
                     return self.json(200,admissions_action(payload,actor))
+                if payload.get("action") in ("progression_list","progression_ack"):
+                    return self.json(200,progression_action(payload,actor))
                 if payload.get("action") in ("my_record","staff_record"):
                     return self.json(200,record_action(payload,actor))
                 if payload.get("action")=="staff_board":
@@ -258,6 +289,7 @@ class handler(BaseHTTPRequestHandler):
                     issued=datetime.now(TZ)
                     values=payload.get("values")
                     pdf=render_clinical(key,values,actor,issued)
+                    if key=="blood":SupabaseRepository().register_blood_type(values,{**actor,"name":values["medico_nome"].strip()})
                     ticket=make_ticket(config,actor,key,False,pdf,values,issued)
                     return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
                 if actor["access"]!="admin":raise PermissionError("Documento exclusivo do cargo AdministrativoHP.")
@@ -300,11 +332,19 @@ class handler(BaseHTTPRequestHandler):
                             # Read the saved vaccination history on the server; do not trust vaccine rows from the browser.
                             saved=repo.vaccination(values["id_crianca"])
                             if saved is None:raise ValueError("Busque e salve a carteira de vacinação antes de emitir.")
+                            if not saved.get("tipagem_id") or saved.get("tipo_sanguineo") not in BLOOD_TYPES or not saved.get("alergias"):raise ValueError("Registre a tipagem sanguínea e o teste alérgico antes de emitir.")
                             values={**saved,"medico_nome":values["medico_nome"],"medico_fonte":values["medico_fonte"]}
                             validate_document_fields(key,values)
                         # Only fields used by the renderer are archived. No PDFs or unrelated form data.
                         allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
                         values={name:str(value or "").strip() for name,value in values.items() if name in allowed and isinstance(value,(str,int,float)) and not isinstance(value,bool)}
+                        validate_document_fields(key,values)
+                    if key=="gestante":
+                        # Use the persisted active pregnancy, never the browser's historical rows.
+                        saved_pregnancy=SupabaseRepository().pregnancy(str(values["id"]).strip())
+                        if not saved_pregnancy or not saved_pregnancy.get("gestacao_id"):
+                            raise ValueError("Salve a carteirinha da gestante antes da emissão.")
+                        values={**saved_pregnancy["fields"],"medico_nome":values["medico_nome"],"medico_fonte":values["medico_fonte"]}
                         validate_document_fields(key,values)
                     if key in RECORD_TYPES or needs_protocol:
                         allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
@@ -328,11 +368,22 @@ class handler(BaseHTTPRequestHandler):
                     elif original is not None:
                         repo.save_emitted_document(original)
                 return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
+            repo=SupabaseRepository()
+            rh_actor=self.current_rh(config)
+            from rh_document_controls import identity_for
+            if ("pediatria" if route=="vaccination" else "prenatal") not in protocol_scope(identity_for(rh_actor,repo)):
+                raise PermissionError("Histórico exclusivo da especialidade responsável.")
             if payload.get("action")=="save":
                 validate_signature_access(payload.get("values"),actor)
+                verify_care_history(rh_actor,repo,route,payload.get("atendimento_id"),payload.get("values"))
+            if payload.get("action")=="load":
+                code="pediatria" if route=="vaccination" else "prenatal"
+                profile=patient_profile(repo,code,payload.get("id"),rh_actor["discord_id"])
+                result=history_action(route,{"action":"load","id":profile["id_paciente"]},actor,repo)
                 if route=="pregnancy":
-                    verify_prenatal_history(self.current_rh(config),SupabaseRepository(),payload.get("atendimento_id"),payload.get("values"))
-            return self.json(200,history_action(route,payload,actor))
+                    result["fields"]={**(result.get("fields") or {}),**({"nome":profile["nome_paciente"]} if profile.get("nome_paciente") else {}),**({"telefone":profile["telefone"]} if profile.get("telefone") else {}),"id":profile["id_paciente"]}
+                return self.json(200,result)
+            return self.json(200,history_action(route,payload,actor,repo))
         except AuthError as e:
             return self.auth_failure(e)
         except PermissionError as e:return self.json(403,{"message":str(e)})

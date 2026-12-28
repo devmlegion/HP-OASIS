@@ -49,6 +49,7 @@ def public_course(row,current=None,actor=None,instructor=False,can_instruct=True
         raise RepositoryError("Solicitação de curso inválida.")
     result={k:row.get(k) for k in ("id","curso_codigo","pretendido_em","agendado_em","proposto_em","situacao","instrutor_nome","observacao","finalizado_em","certificado_emitido_em","registrado_em")} | {
         "curso":ALL_COURSES[code][0],"situacao_texto":STATES[row["situacao"]],"discord_publicado":bool(row.get("discord_publicado_em")),"discord_entrega_incerta":bool(row.get("discord_entrega_incerta"))}
+    result.update(funcionario_nome=row["funcionario_nome"],funcionario_id_cidade=row["funcionario_id_cidade"],funcionario_cargo=row["funcionario_cargo"])
     if row.get("regularizada_por_certificado") is True:
         result.update(situacao="aprovado",situacao_texto="Aprovado",regularizada=True,
             certificado_situacao=row.get("certificado_situacao"),data_conclusao=row.get("data_conclusao"),

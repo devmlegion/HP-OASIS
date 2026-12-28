@@ -1,4 +1,5 @@
 """Short-lived panel presence, independent of attendance or financial records."""
+import os
 from datetime import datetime,timezone
 import re,time
 from urllib.request import urlopen
@@ -7,6 +8,7 @@ from rh_identity import synchronize,public_identity,ROLE_NAMES
 from supabase_repository import SupabaseRepository,RepositoryError
 from rh_notifications import consult,acknowledge
 from rh_admissions import consult as consult_admissions
+from rh_progression import consult as consult_progression
 
 def identity(actor):
     uid=actor.get("discord_id")
@@ -39,8 +41,8 @@ def presence_action(config,payload,actor,repo=None):
     if action=="heartbeat" and set(payload)<={"action","notifications","admissions"} and all(payload[k] is True for k in ("notifications","admissions") if k in payload):
         provided_repo=repo
         repo=repo or SupabaseRepository()
-        result=repo._request("rpc/hp_rh_presenca_sinal",payload={"p_func":uid,
-            "p_sessao_expira":datetime.fromtimestamp(expires,timezone.utc).isoformat()})
+        result=True if (os.environ.get("VERCEL_ENV")=="preview" or os.environ.get("HP_HOMOLOGACAO")=="1") else repo._request("rpc/hp_rh_presenca_sinal",payload={"p_func":uid,
+            "p_sessao_expira":datetime.fromtimestamp(min(expires,int(time.time())+120),timezone.utc).isoformat()})
         if type(result) is not bool:raise RepositoryError("Não foi possível confirmar a presença.")
         response={"ok":result}
         if payload.get("notifications") is True:
@@ -57,6 +59,10 @@ def presence_action(config,payload,actor,repo=None):
             except RepositoryError:
                 # No details or errors about restricted evaluations on general heartbeat.
                 response["admissions_pending"]=0
+            try:
+                progression_repo=provided_repo or SupabaseRepository(opener=lambda req,timeout:urlopen(req,timeout=min(timeout,4)))
+                response["progression_pending"]=consult_progression(progression_repo,actor)["pendentes"]
+            except RepositoryError:pass
         return response
     if action!="snapshot" or set(payload)!={"action","ticket"}:
         raise ValueError("Operação de presença inválida.")

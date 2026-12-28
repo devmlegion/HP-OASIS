@@ -65,6 +65,10 @@
     {
       "source": "/api/rh/presence",
       "destination": "/api/hp?_hp=presence"
+    },
+    {
+      "source": "/api/rh/cmo",
+      "destination": "/api/hp?_hp=cmo"
     }
   ]
 }

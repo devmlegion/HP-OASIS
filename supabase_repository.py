@@ -52,6 +52,31 @@ class SupabaseRepository:
                         raise CatalogConflict("Preços ou percentual alterados. Atualize o pedido ou painel antes de continuar.") from None
                 except (ValueError, OSError, AttributeError):
                     pass
+            if resource in ("rpc/hp_registrar_tipagem_sanguinea_v1","rpc/hp_salvar_vacinacao_v2","rpc/hp_salvar_vacinacao_protocolo_v1","rpc/hp_salvar_gestacao_protocolo_v1") and exc.code==400:
+                messages={
+                    "Tipagem sanguinea conflitante; consulte a Direcao":"Tipagem sanguínea conflitante; consulte a Direção.",
+                    "Data de nascimento divergente da tipagem registrada":"Data de nascimento divergente da tipagem registrada.",
+                    "Informe o resultado do teste alergico":"Informe o resultado do teste alérgico.",
+                    "Paciente com cadastros duplicados; consulte a Direcao":"Paciente com cadastros duplicados; consulte a Direção.",
+                    "Utilize o ID ja cadastrado ou o ID sem zeros iniciais":"Utilize o ID já cadastrado ou o ID sem zeros iniciais.",
+                    "Tipagem sanguinea ainda nao registrada":"Realize e registre o exame de sangue antes de salvar a carteira.",
+                    "Tipo sanguineo divergente do exame registrado":"Tipo sanguíneo divergente do exame registrado.",
+                    "Dados da tipagem invalidos":"Dados da tipagem inválidos.",
+                    "Dados da carteira invalidos":"Dados da carteira inválidos.",
+                    "Dados anteriores da crianca protegidos":"Dados anteriores da criança protegidos.",
+                    "Dados anteriores da gestante protegidos":"Dados anteriores da gestante protegidos.",
+                    "Previsao do parto ja registrada e protegida":"Previsão do parto já registrada e protegida.",
+                    "Vacina ja registrada e protegida":"Vacina já registrada e protegida.",
+                    "Consulta anterior protegida":"Consulta anterior protegida.",
+                    "Exame anterior protegido":"Exame anterior protegido.",
+                    "Atendimento ja utilizado. Inicie nova consulta":"Atendimento já utilizado. Inicie nova consulta.",
+                    "Cadastro divergente ou duplicado. Consulte a Direcao":"Cadastro divergente ou duplicado. Consulte a Direção.",
+                }
+                try:
+                    detail=json.loads(exc.read(8192))
+                    if detail.get("code")=="P0001" and detail.get("message") in messages:
+                        raise RepositoryError(messages[detail["message"]]) from None
+                except (ValueError,OSError,AttributeError):pass
             raise RepositoryError("Não foi possível acessar o histórico no Supabase.") from None
         except (OSError,ValueError):
             # Never expose credentials, URL, or private database error details.
@@ -77,6 +102,7 @@ class SupabaseRepository:
         patient=rows[0]
         vaccinations=self._request("vacinacoes",{"id_crianca":"eq."+id_crianca,"select":"numero_vacina,data_aplicacao,observacoes,medico_nome,atualizado_em","order":"numero_vacina.asc"})
         fields={"id_crianca":patient["id_crianca"],"nome_crianca":patient["nome_crianca"],"nascimento_crianca":patient["data_nascimento"],"sexo_crianca":patient["sexo"],"responsavel":patient["responsavel_legal"],"id_responsavel":patient["id_responsavel"],"parentesco":patient["parentesco"],"telefone_responsavel":patient["telefone_responsavel"]}
+        fields.update(tipo_sanguineo=patient.get("tipo_sanguineo") or "",alergias=patient.get("alergias") or "",tipagem_id=patient.get("tipagem_id"))
         for record in vaccinations:
             i=record["numero_vacina"]-1
             if not 0<=i<13:continue
@@ -120,21 +146,36 @@ class SupabaseRepository:
         if value:date.fromisoformat(value)
         return value
 
-    def save_vaccination(self,values,identity):
+    def register_blood_type(self,values,identity):
+        from clinical_documents import BLOOD_TYPES
+        blood=values.get("tipo_sanguineo")
+        if blood not in BLOOD_TYPES:raise ValueError("Selecione o tipo sanguíneo.")
+        result=self._request("rpc/hp_registrar_tipagem_sanguinea_v1",payload={
+            "p_paciente":self._id(values.get("id")),"p_nome":str(values.get("nome","")).strip(),
+            "p_nascimento":self._date(values.get("nascimento")),"p_coleta":self._date(values.get("data_coleta")),
+            "p_tipo":blood,**self._doctor(identity)})
+        if not isinstance(result,dict) or result.get("tipo_sanguineo")!=blood or not result.get("id_paciente"):
+            raise RepositoryError("Registro da tipagem não confirmado.")
+        return result
+
+    def save_vaccination(self,values,identity,protocol_id=None):
         # Use an atomic SQL function rather than independent writes: the record and
         # its audit entry must succeed or roll back together.
-        keys=("id_crianca","nome_crianca","nascimento_crianca","sexo_crianca","responsavel","id_responsavel","parentesco","telefone_responsavel")
+        keys=("id_crianca","nome_crianca","nascimento_crianca","sexo_crianca","responsavel","id_responsavel","parentesco","telefone_responsavel","tipo_sanguineo","alergias")
         patient={key:str(values.get(key,"")).strip() for key in keys}
         if any(not value for value in patient.values()):raise ValueError("Preencha todos os dados da criança e do responsável.")
+        from clinical_documents import BLOOD_TYPES
+        if patient["tipo_sanguineo"] not in BLOOD_TYPES or len(patient["alergias"])>60:raise ValueError("Informe a tipagem e o resultado do teste alérgico (até 60 caracteres).")
         self._id(patient["id_crianca"]);self._date(patient["nascimento_crianca"])
         rows=[]
         for i in range(13):
             applied=self._date(values.get(f"vacina_data_{i}"))
             if not applied:continue
             rows.append({"numero_vacina":i+1,"data_aplicacao":applied,"observacoes":str(values.get(f"vacina_obs_{i}",""))[:25],"expected_updated_at":values.get(f"vacina_rev_{i}") or None})
-        return self._request("rpc/hp_salvar_vacinacao",payload={"p_paciente":patient,"p_vacinas":rows,**self._doctor(identity)})
+        rpc="rpc/hp_salvar_vacinacao_protocolo_v1" if protocol_id else "rpc/hp_salvar_vacinacao_v2"
+        return self._request(rpc,payload={"p_paciente":patient,"p_vacinas":rows,**self._doctor(identity),**({"p_atendimento":protocol_id} if protocol_id else {})})
 
-    def save_pregnancy(self,values,identity):
+    def save_pregnancy(self,values,identity,protocol_id=None):
         patient={key:str(values.get(key,"")).strip() for key in ("id","nome","telefone","previsao_parto")}
         if any(not value for value in patient.values()):raise ValueError("Preencha os dados da gestante e a previsão do parto.")
         self._id(patient["id"]);self._date(patient["previsao_parto"])
@@ -146,7 +187,8 @@ class SupabaseRepository:
         for i in range(7):
             applied=self._date(values.get(f"gest_exame_data_{i}"))
             if applied:exams.append({"numero_exame":i+1,"data_realizacao":applied,"resultado":str(values.get(f"gest_exame_resultado_{i}","")),"expected_updated_at":values.get(f"gest_exame_rev_{i}") or None})
-        return self._request("rpc/hp_salvar_gestacao",payload={"p_gestante":patient,"p_consultas":visits,"p_exames":exams,**self._doctor(identity)})
+        rpc="rpc/hp_salvar_gestacao_protocolo_v1" if protocol_id else "rpc/hp_salvar_gestacao"
+        return self._request(rpc,payload={"p_gestante":patient,"p_consultas":visits,"p_exames":exams,**self._doctor(identity),**({"p_atendimento":protocol_id} if protocol_id else {})})
 
 
     # Immutable emission snapshots, limited to the four reprintable document types.

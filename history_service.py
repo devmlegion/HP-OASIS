@@ -21,11 +21,25 @@ def history_action(kind, payload, identity, repository=None):
         name=str(values.get("medico_nome") or "").strip()
         if not name or len(name)>120:raise ValueError("Informe o nome do profissional responsável.")
         actor={"discord_id":identity["discord_id"],"name":name}
+        current=repo.vaccination(values.get("id_crianca")) if kind=="vaccination" else repo.pregnancy(values.get("id"))
+        fields=(current or {}) if kind=="vaccination" else (current or {}).get("fields",{})
+        # Do not accept alterations to previously registered identity, laboratory
+        # data or completed history rows. Missing historical values may be filled.
+        protected=("nome_crianca","nascimento_crianca","sexo_crianca","responsavel","id_responsavel","parentesco","telefone_responsavel","tipo_sanguineo","alergias") if kind=="vaccination" else ("nome","telefone","previsao_parto")
+        for k in protected:
+            if fields.get(k) not in (None,"") and str(values.get(k,"")).strip()!=str(fields[k]).strip():
+                raise ValueError("Dados anteriores protegidos. Recarregue o cadastro.")
+        for k,v in fields.items():
+            if "_data_" not in k or not k.startswith(("vacina_","gest_consulta_","gest_exame_")) or not v:continue
+            i=k.rsplit("_",1)[1]
+            companion=("vacina_obs_" if k.startswith("vacina_") else "gest_consulta_idade_" if k.startswith("gest_consulta_") else "gest_exame_resultado_")+i
+            if str(values.get(k,""))!=str(v) or str(values.get(companion,"") or "")!=str(fields.get(companion,"") or ""):
+                raise ValueError("Registros anteriores protegidos. Recarregue o histórico.")
         if kind=="vaccination":
-            repo.save_vaccination(values,actor)
+            repo.save_vaccination(values,actor,protocol_id=payload["atendimento_id"]) if payload.get("atendimento_id") else repo.save_vaccination(values,actor)
             id_value=values["id_crianca"]
         else:
-            repo.save_pregnancy(values,actor)
+            repo.save_pregnancy(values,actor,protocol_id=payload["atendimento_id"]) if payload.get("atendimento_id") else repo.save_pregnancy(values,actor)
             id_value=values["id"]
         try:
             result=history_action(kind,{"action":"load","id":id_value},identity,repo)

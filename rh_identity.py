@@ -86,7 +86,11 @@ def synchronize(actor, repo=None):
     fields = member_fields(actor)
     repo = repo or SupabaseRepository()
     try:
-        row = repo._request("rpc/hp_rh_sincronizar_funcionario", payload=fields)
+        if os.environ.get("VERCEL_ENV")=="preview" or os.environ.get("HP_HOMOLOGACAO")=="1":
+            if actor.get("rh_direction") is not True:raise PermissionError("Homologação exclusiva da Direção.")
+            row=repo._request("rh_funcionarios",{"discord_id":"eq."+fields["p_discord_id"],"select":"*","limit":1})
+        else:
+            row = repo._request("rpc/hp_rh_sincronizar_funcionario", payload=fields)
     except RepositoryError:
         raise RepositoryError("Não foi possível sincronizar a ficha funcional. Confira seu ID e cargo com o RH ou tente novamente.") from None
     if isinstance(row, list):

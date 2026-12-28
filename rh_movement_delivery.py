@@ -29,6 +29,8 @@ def publish(row, payload, opener=urlopen, url=None):
 
 def deliver(repo,row,embed,publisher=publish):
     """Best effort delivery, without undoing a committed RH operation."""
+    if row.get("tipo")=="alteracao_funcao":
+        return row,"Alteração de função registrada no histórico, sem comunicado de promoção."
     uid=row["funcionario_discord_id"]
     args={"p_id":row["id"],"p_func":uid}
     token=str(uuid4())

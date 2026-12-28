@@ -1,5 +1,5 @@
 """Immutable in-game clinical consultations; authorization is checked again by SQL."""
-from rh_document_controls import identity_for, active, identifier, patient_id
+from rh_document_controls import identity_for, active, identifier, patient_id, city_id
 from supabase_repository import SupabaseRepository, RepositoryError
 
 GROUPS = {
@@ -9,7 +9,8 @@ GROUPS = {
 }
 CODES = set().union(*GROUPS.values())
 REQUIRED_PROTOCOL = {"adoption":"adoption","weapons":"weapons","apprentice":"apprentice",
-                     "ultra3":"prenatal","ultra6":"prenatal","gestante":"prenatal"}
+                     "ultra3":"prenatal","ultra6":"prenatal","gestante":"prenatal",
+                     "vaccination":"pediatria","pregnancyTest":"obstetricia"}
 DIRECTION = {"Diretor","Diretora"}
 
 def protocol_scope(identity):
@@ -27,9 +28,27 @@ def result_dict(result):
         raise RepositoryError("Atendimento não confirmado.")
     return result
 
+REGISTRY_CODES={"pediatria","obstetricia","prenatal"}
+
+def patient_profile(repo,code,value,uid):
+    if code not in REGISTRY_CODES:raise ValueError("Cadastro não aplicável.")
+    city=city_id(value)
+    if not city.lstrip("0"):raise ValueError("Informe um ID válido.")
+    profile=result_dict(repo._request("rpc/hp_atendimento_perfil_v1",payload={"p_func":uid,"p_codigo":code,"p_paciente":city}))
+    if city_id(profile.get("id_paciente")).lstrip("0")!=city.lstrip("0"):
+        raise RepositoryError("Cadastro divergente.")
+    return {k:profile.get(k) for k in ("id_paciente","nome_paciente","telefone")}
+
+def verify_registry_identity(repo,code,city,name,uid):
+    profile=patient_profile(repo,code,city,uid)
+    if profile["id_paciente"]!=city or (profile["nome_paciente"] and profile["nome_paciente"].casefold()!=name.casefold()):
+        raise ValueError("Identificação divergente. Consulte novamente o cadastro pelo ID.")
+    return profile
+
 def protocol_action(payload, actor, repo=None):
     schemas={
         "protocol_start":{"action","codigo","id_paciente","nome_paciente"},
+        "protocol_patient":{"action","codigo","id_paciente"},
         "protocol_finish":{"action","id","respostas","laudo"},
         "protocol_recover":{"action","codigo","id_paciente"},
         "protocol_manage_read":{"action","codigo"},
@@ -65,22 +84,33 @@ def protocol_action(payload, actor, repo=None):
                 seen.add(nq["pergunta"].casefold()); normalized.append(nq)
             questions=normalized
         return result_dict(repo._request("rpc/hp_protocolo_gerenciar",payload={"p_func":uid,"p_codigo":code,"p_base":base,"p_questoes":questions}))
+    if action=="protocol_patient":
+        if payload["codigo"] not in scope:raise PermissionError("Especialidade não autorizada.")
+        return patient_profile(repo,payload["codigo"],payload["id_paciente"],uid)
     if action=="protocol_recover":
         code=payload["codigo"]; city=patient_id(payload["id_paciente"])
         if code not in scope or code not in set(REQUIRED_PROTOCOL.values()): raise PermissionError("Recuperação exclusiva de atendimento vinculado à emissão.")
-        data=result_dict(repo._request("rpc/hp_atendimento_recuperar",payload={"p_func":uid,"p_codigo":code,"p_paciente":city}))
+        if code in REGISTRY_CODES:city=patient_profile(repo,code,city,uid)["id_paciente"]
+        rpc="rpc/hp_atendimento_recuperar"
+        data=result_dict(repo._request(rpc,payload={"p_func":uid,"p_codigo":code,"p_paciente":city}))
         if not isinstance(data.get("rows"),list):raise RepositoryError("Atendimentos indisponíveis.")
         rows=[]
         for row in data["rows"]:
-            if row.get("codigo")!=code or row.get("id_paciente")!=city or not row.get("finalizado_em"):
+            if row.get("codigo")!=code or str(row.get("id_paciente","")).strip().lstrip("0")!=city.lstrip("0") or not row.get("finalizado_em"):
                 raise RepositoryError("Atendimento divergente.")
             identifier(row.get("id"))
-            rows.append({k:row.get(k) for k in ("id","codigo","id_paciente","nome_paciente","laudo","atendimento","iniciado_em","finalizado_em")})
+            clean={k:row.get(k) for k in ("id","codigo","id_paciente","nome_paciente","laudo","atendimento","iniciado_em","finalizado_em")}
+            if code in REGISTRY_CODES:clean["id_cadastro"]=city
+            rows.append(clean)
         return {"rows":rows}
     if action=="protocol_start":
         if payload["codigo"] not in scope: raise PermissionError("Especialidade não autorizada.")
+        code=payload["codigo"];city=patient_id(payload["id_paciente"]);name=clean_text(payload["nome_paciente"],150)
+        if code in REGISTRY_CODES:
+            profile=verify_registry_identity(repo,code,city,name,uid)
+            name=profile["nome_paciente"] or name
         result=result_dict(repo._request("rpc/hp_atendimento_iniciar",payload={"p_func":uid,
-            "p_codigo":payload["codigo"],"p_paciente":patient_id(payload["id_paciente"]),"p_nome":clean_text(payload["nome_paciente"],150)}))
+            "p_codigo":code,"p_paciente":city,"p_nome":name}))
     else:
         responses=payload["respostas"]
         if not isinstance(responses,list) or len(responses)!=20: raise ValueError("Responda as 20 perguntas.")
@@ -92,13 +122,22 @@ def protocol_action(payload, actor, repo=None):
     if not isinstance(result.get("questoes"),list) or len(result["questoes"])!=20:
         raise RepositoryError("Protocolo incompleto.")
     # No internal database metadata beyond the authenticated professional's own session.
-    return {k:result.get(k) for k in ("id","codigo","id_paciente","nome_paciente","questoes","respostas","laudo","atendimento","iniciado_em","finalizado_em")}
+    public={k:result.get(k) for k in ("id","codigo","id_paciente","nome_paciente","questoes","respostas","laudo","atendimento","iniciado_em","finalizado_em")}
+    if result["codigo"] in REGISTRY_CODES:
+        profile=patient_profile(repo,result["codigo"],result["id_paciente"],uid)
+        public["id_cadastro"]=profile["id_paciente"]
+    return public
 
 def issue_protocol(actor, repo, key, protocol_id, details, issued, values, original):
     code=REQUIRED_PROTOCOL.get(key)
     if not code or code not in protocol_scope(identity_for(actor,repo)):
         raise PermissionError("Emissão exclusiva da especialidade responsável.")
-    return result_dict(repo._request("rpc/hp_atendimento_emitir",payload={
+    if key in ("vaccination","pregnancyTest","ultra3","ultra6","gestante"):
+        profile=verify_registry_identity(repo,code,details["patient_id"],details["patient"],actor["discord_id"])
+        if profile.get("telefone") and values.get("telefone")!=profile["telefone"]:
+            raise ValueError("Telefone divergente do cadastro existente.")
+    rpc="rpc/hp_atendimento_emitir"
+    return result_dict(repo._request(rpc,payload={
         "p_func":actor["discord_id"],"p_id":identifier(protocol_id),"p_tipo":key,
         "p_paciente":patient_id(details["patient_id"]),"p_nome":clean_text(details["patient"],150),
         "p_emitido":issued.isoformat(),"p_dados":values,"p_original":original}))
@@ -111,3 +150,14 @@ def verify_prenatal_history(actor,repo,protocol_id,values):
         "p_id":identifier(protocol_id),"p_codigo":"prenatal","p_paciente":patient_id(values.get("id")),
         "p_nome":clean_text(values.get("nome"),150)})
     if ok is not True:raise PermissionError("Conclua o protocolo de pré-natal deste paciente.")
+
+def verify_care_history(actor,repo,kind,protocol_id,values):
+    if not isinstance(values,dict):raise ValueError("Dados inválidos.")
+    code="pediatria" if kind=="vaccination" else "prenatal"
+    if code not in protocol_scope(identity_for(actor,repo)):raise PermissionError("Atendimento exclusivo da especialidade responsável.")
+    idkey,namekey=("id_crianca","nome_crianca") if kind=="vaccination" else ("id","nome")
+    city=patient_id(values.get(idkey));name=clean_text(values.get(namekey),150)
+    verify_registry_identity(repo,code,city,name,actor["discord_id"])
+    ok=repo._request("rpc/hp_atendimento_verificar",payload={"p_func":actor["discord_id"],
+        "p_id":identifier(protocol_id),"p_codigo":code,"p_paciente":city,"p_nome":name})
+    if ok is not True:raise PermissionError("Conclua o protocolo de atendimento deste paciente.")

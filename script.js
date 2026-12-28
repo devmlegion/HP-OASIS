@@ -98,7 +98,7 @@ let selectedCategoryIndex = 0;
 let selectedSpecialtyIndex = null;
 let rhPermissionsRequest=null;
 let hpCourseNotices=null, hpNoticeVersion=0, hpNoticeApplied=0;
-let hpAdmissionPending=0,hpAdmissionApplied=0;
+let hpAdmissionPending=0,hpAdmissionApplied=0,hpProgressionPending=0,hpProgressionApplied=0;
 let hpNoticeWatermark=null, hpNoticeToastTimer=null, hpPendingToast=null;
 const hpNoticeWatermarkIds=new Set();
 const HP_NOTICE_TITLES={
@@ -113,6 +113,14 @@ const HP_NOTICE_TITLES={
   especializacao_laudo_enviado:"Laudo supervisionado enviado"
 };
 
+function rhNoticeAuthorRole(n){
+  if(n.formacao_id)return "Responsável";
+  if(["curso_solicitado","curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado","especializacao_estagio_solicitado"].includes(n.tipo))return "Aluno";
+  if(n.tipo==="especializacao_supervisor_designado")return "Direção";
+  if(["especializacao_estagio_aceito","especializacao_laudo_enviado"].includes(n.tipo))return "Supervisor";
+  if(specializationIcons[n.curso_codigo]&&["curso_aprovado","curso_reprovado","curso_certificado_emitido"].includes(n.tipo))return "Direção";
+  return "Instrutor";
+}
 function rhNoticeTitle(n, fallback="Notificação"){
   if(n?.tipo==="curso_aprovado"&&n.destino==="direcao"&&n.exige_acao===true)
     return "Certificado pendente de emissão";
@@ -129,9 +137,9 @@ const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({
 
 // Notification badges are separate from category rendering and financial orders.
 function rhNoticeCount(kind){
-  if(kind==="admission")return hpAdmissionPending;
-  if(!hpCourseNotices)return kind==="total"?hpAdmissionPending:0;
-  return kind==="courses"?hpCourseNotices.total:kind==="student"?hpCourseNotices.aluno:kind==="staff"?hpCourseNotices.instrutor+hpCourseNotices.direcao:hpCourseNotices.aluno+hpAdmissionPending;
+  if(kind==="admission")return hpAdmissionPending+hpProgressionPending;
+  if(!hpCourseNotices)return kind==="total"?hpAdmissionPending+hpProgressionPending:0;
+  return kind==="courses"?hpCourseNotices.total:kind==="student"?hpCourseNotices.aluno:kind==="staff"?hpCourseNotices.instrutor+hpCourseNotices.direcao:hpCourseNotices.aluno+hpAdmissionPending+hpProgressionPending;
 }
 function rhNoticeBadge(kind){
   const count=rhNoticeCount(kind);
@@ -143,6 +151,10 @@ function rhUpdateNoticeBadges(){
     el.hidden=!count;el.textContent=count>99?"99+":count||"";
     el.setAttribute("aria-label",count+" notificações");
   });
+}
+function rhApplyProgressionCount(value,version){
+  if(!Number.isInteger(value)||value<0||version<hpProgressionApplied)return;
+  hpProgressionApplied=version;hpProgressionPending=value;rhUpdateNoticeBadges();
 }
 function rhApplyAdmissionCount(value,version){
   if(version<hpAdmissionApplied||!Number.isSafeInteger(value)||value<0)return;
@@ -481,6 +493,7 @@ const vaccinationRows = [
 const clinicalBaseFields = [["Nome do paciente","nome"],["ID do paciente","id"],["Data de nascimento","nascimento","date"],["Data da coleta","data_coleta","date"]];
 const patientDocumentDefinitions = {
   blood:{title:"Exame de Sangue",kind:"clinical",fields:[...clinicalBaseFields,
+      ["Tipo sanguíneo","tipo_sanguineo","select",["A +","A -","B +","B -","AB +","AB -","O +","O -"]],
       ["Série Vermelha","serie_vermelha","select",["NORMAL","ALTERADO"]],
       ["Série Branca","serie_branca","select",["NORMAL","ALTERADO"]],
       ["Série Plaquetária","serie_plaquetaria","select",["NORMAL","ALTERADO"]]]},
@@ -518,11 +531,11 @@ const patientDocumentDefinitions = {
   },
   prenatal: {
     title: "Pré-Natal — Ultrassonografia", kind: "prenatal", validity: null,
-    fields: [["Nome da paciente", "nome"], ["ID da paciente", "id"], ["Telefone", "telefone", "tel"], ["Data do exame", "data_exame", "date"], ["Ultrassonografia", "ultrassom", "select", ["3 meses", "6 meses"]], ["Gerar ou atualizar a Carteirinha da Gestante?", "carteirinha_gestante", "select", ["Não", "Sim"]]]
+    fields: [["Nome da paciente", "nome"], ["ID da paciente", "id"], ["Telefone", "telefone", "tel"], ["Data do exame", "data_exame", "date"], ["Ultrassonografia", "ultrassom", "select", ["Sem ultrassonografia", "3 meses", "6 meses"]], ["Gerar ou atualizar a Carteirinha da Gestante?", "carteirinha_gestante", "select", ["Não", "Sim"]]]
   },
   vaccination: {
     title: "Carteira de Vacinação Infantil", template: "pediatria-carteira-vacina.png", validity: null, kind: "vaccination",
-    fields: [["Nome da criança", "nome_crianca"], ["ID da criança", "id_crianca"], ["Data de nascimento", "nascimento_crianca", "date"], ["Sexo", "sexo_crianca", "select", ["Feminino", "Masculino"]], ["Responsável legal", "responsavel"], ["ID do responsável", "id_responsavel"], ["Parentesco", "parentesco"], ["Telefone do responsável", "telefone_responsavel", "tel"]]
+    fields: [["Nome da criança", "nome_crianca"], ["ID da criança", "id_crianca"], ["Data de nascimento", "nascimento_crianca", "date"], ["Sexo", "sexo_crianca", "select", ["Feminino", "Masculino"]], ["Responsável legal", "responsavel"], ["ID do responsável", "id_responsavel"], ["Parentesco", "parentesco"], ["Telefone do responsável", "telefone_responsavel", "tel"], ["Tipo sanguíneo","tipo_sanguineo","select",["A +","A -","B +","B -","AB +","AB -","O +","O -"]], ["Alergias (ou Nenhuma)","alergias","text",60]]
   }
 };
 
@@ -542,9 +555,9 @@ function getSelectedPatientDocuments(items = allItems().filter(item => quantityO
   if (has("2ª Via Laudo Psicológico – Jovem Aprendiz")) add("apprentice",true);
   if (has("2ª Via Laudo de Nascimento")) add("birth",true);
   if (has("2ª Via Carteira de Vacinação")) add("vaccination",true);
-  if (has("Carteira de Vacinação")) add("vaccination");
-  if (has("Teste Beta HCG ( gravidez )")) add("pregnancyTest");
-  if (has("Pré-Natal")) add("prenatal");
+  if (has("Consulta ( Pediatra )") && has("Carteira de Vacinação")) add("vaccination");
+  if (has("Consulta ( Obstetra )") && has("Teste Beta HCG ( gravidez )")) {add("pregnancyTest");out.at(-1).protocolCode=has("Pré-Natal")?"prenatal":"obstetricia";}
+  if (has("Consulta ( Obstetra )") && has("Pré-Natal")) add("prenatal");
   for (const type of ["Parto Normal","Parto Cesárea","Parto Fora do Hospital"]) if (has(type)) add("birth",false,type);
   return out;
 }
@@ -562,11 +575,11 @@ function selectedClinicalCodes(items=allItems().filter(item=>quantityOf(item.nam
     codes.push(...(selected.length?selected:["psicologia"]));
   }
   if(names.has("Consulta ( Obstetra )")&&!names.has("Pré-Natal"))codes.push("obstetricia");
-  if(names.has("Pré-Natal"))codes.push("prenatal");
+  if(names.has("Consulta ( Obstetra )")&&names.has("Pré-Natal"))codes.push("prenatal");
   if(names.has("Consulta ( Pediatra )"))codes.push("pediatria");
   return codes;
 }
-function requiredClinicalCode(doc){return !doc.second&&(["adoption","weapons","apprentice","prenatal"].includes(doc.key))?doc.key:null;}
+function requiredClinicalCode(doc){return doc.second?null:doc.protocolCode||({vaccination:"pediatria",pregnancyTest:"obstetricia",adoption:"adoption",weapons:"weapons",apprentice:"apprentice",prenatal:"prenatal"}[doc.key]||null);}
 function availablePatientDocuments(items){return getSelectedPatientDocuments(items).filter(doc=>!requiredClinicalCode(doc)||clinicalCompleted.has(requiredClinicalCode(doc)));}
 function syncClinicalButton(items){
   const codes=selectedClinicalCodes(items);
@@ -600,8 +613,34 @@ function startClinicalProtocol(code){
   if(code==="adoption")status.textContent="Informe o nome e ID da criança, conforme o documento original.";
   else if(code==="apprentice")status.textContent="Informe o nome e ID do jovem.";
   const recover=form.querySelector("[data-recover]"),recovered=overlay.querySelector("[data-clinical-recovered]");
-  recover.hidden=!["adoption","weapons","apprentice","prenatal"].includes(code);
+  const registry=["pediatria","obstetricia","prenatal"].includes(code);
+  let profile=null,pendingLookup=null,lookupCity=null;
+  async function lookup(){
+    const city=form.elements.id.value.trim();
+    if(!city)return;
+    if(profile?.id_paciente===city)return;
+    if(pendingLookup&&lookupCity===city)return pendingLookup;
+    lookupCity=city;
+    const work=(async()=>{
+      const result=await (await documentControlRequest({action:"protocol_patient",codigo:code,id_paciente:city})).json();
+      if(documentControlOverlay!==overlay||city!==form.elements.id.value.trim())throw new Error("Confirme novamente o ID.");
+      profile=result;
+      form.elements.id.value=result.id_paciente;
+      form.elements.nome.readOnly=!!result.nome_paciente;
+      if(result.nome_paciente)form.elements.nome.value=result.nome_paciente;
+      status.textContent=result.nome_paciente?"Cadastro encontrado. Identificação protegida.":"Novo cadastro. Informe o nome do paciente.";
+    })();
+    pendingLookup=work;
+    try{await work;}finally{if(pendingLookup===work){pendingLookup=null;lookupCity=null;}}
+  }
+  if(registry){
+    form.prepend(form.elements.id.closest(".patient-field"));
+    form.elements.id.addEventListener("input",()=>{profile=null;form.elements.nome.readOnly=false;form.elements.nome.value="";});
+    form.elements.id.addEventListener("blur",()=>lookup().catch(e=>{if(documentControlOverlay===overlay)status.textContent=e.message;}));
+  }
+  recover.hidden=!["adoption","weapons","apprentice","prenatal","pediatria","obstetricia"].includes(code);
   recover.addEventListener("click",async()=>{
+    if(registry){try{await lookup();}catch(e){status.textContent=e.message;return;}}
     const city=form.elements.id.value.trim();if(!city){status.textContent="Informe o ID do paciente.";return;}
     recover.disabled=true;recovered.replaceChildren();status.textContent="Consultando atendimentos…";
     try{
@@ -618,6 +657,7 @@ function startClinicalProtocol(code){
   form.addEventListener("submit",async e=>{
     e.preventDefault();const b=form.querySelector("button");if(b.disabled)return;b.disabled=true;
     try{
+      if(registry&&(!profile||profile.id_paciente!==form.elements.id.value.trim()))await lookup();
       const result=await (await documentControlRequest({action:"protocol_start",codigo:code,id_paciente:form.elements.id.value,nome_paciente:form.elements.nome.value})).json();
       if(documentControlOverlay!==overlay)return;
       const old=clinicalDrafts.get(code);
@@ -656,8 +696,8 @@ function showClinicalProtocol(session){
 }
 function applyClinicalPatient(form,definition,session){
   if(!session)return;
-  const [name,id]=definition.key==="adoption"?["nome_filho","id_filho"]:["nome","id"];
-  for(const [k,v] of [[name,session.nome_paciente],[id,session.id_paciente]]){
+  const [name,id]=definition.key==="adoption"?["nome_filho","id_filho"]:definition.key==="vaccination"?["nome_crianca","id_crianca"]:["nome","id"];
+  for(const [k,v] of [[name,session.nome_paciente],[id,session.id_cadastro||session.id_paciente]]){
     const field=form.elements[k];if(field){field.value=v;field.readOnly=true;}
   }
   const laudo=document.getElementById("hpInternalLaudo"),atendimento=document.getElementById("hpInternalObs");
@@ -674,7 +714,9 @@ function updatePatientAction(items) {
   button.disabled = candidates.length===0;
   button.title = selected ? `Preencher: ${selected.definition.title}` : candidates.length ? "Escolher um documento selecionado" : "Selecione o serviço ou documento correspondente.";
   button.style.opacity = candidates.length ? "1" : ".55";
-  hint.textContent = selected ? `Documento identificado: ${selected.definition.title}${selected.second ? " (segunda via)" : ""}.` : candidates.length ? "Mais de um documento selecionado. Escolha qual deseja emitir." : "Selecione uma consulta, documento ou serviço para inserir os dados do paciente.";
+  const names=new Set(items.map(x=>x.name));
+  const missing=(names.has("Carteira de Vacinação")&&!names.has("Consulta ( Pediatra )"))?"Selecione também Consulta ( Pediatra ).":((names.has("Teste Beta HCG ( gravidez )")||names.has("Pré-Natal"))&&!names.has("Consulta ( Obstetra )"))?"Selecione também Consulta ( Obstetra ).":"";
+  hint.textContent = missing || (selected ? `Documento identificado: ${selected.definition.title}${selected.second ? " (segunda via)" : ""}.` : candidates.length ? "Mais de um documento selecionado. Escolha qual deseja emitir." : "Selecione uma consulta, documento ou serviço para inserir os dados do paciente.");
 }
 
 function patientFieldMarkup([label, name, type = "text", optionsOrLimit, settings = {}]) {
@@ -683,7 +725,7 @@ function patientFieldMarkup([label, name, type = "text", optionsOrLimit, setting
   const val = settings.value || "";
   if (type === "select") return `<div class="patient-field"><label for="${id}">${label}</label><select id="${id}" name="${name}" ${required}><option value="">Selecione</option>${optionsOrLimit.map(option => `<option value="${escapeHTML(option)}">${escapeHTML(name === "medico_fonte" ? signatureDisplayName(option) : option)}</option>`).join("")}</select></div>`;
   if (type === "textarea") return `<div class="patient-field patient-field-wide" style="grid-column:1/-1"><label for="${id}">${label}${settings.readonly ? "" : ` (máximo ${optionsOrLimit} caracteres)`}</label><textarea id="${id}" name="${name}" maxlength="${optionsOrLimit}" rows="3" ${settings.readonly ? "readonly" : ""} style="width:100%;min-height:78px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);padding:9px 11px;font:inherit;font-size:13px">${escapeHTML(val)}</textarea></div>`;
-  return `<div class="patient-field"><label for="${id}">${label}</label><input id="${id}" name="${name}" type="${type}" ${type === "number" ? 'min="0" max="120"' : ""} ${settings.readonly ? "readonly" : ""} ${val ? `value="${escapeHTML(val)}"` : ""} ${required}></div>`;
+  return `<div class="patient-field"><label for="${id}">${label}</label><input id="${id}" name="${name}" type="${type}" ${type === "number" ? 'min="0" max="120"' : ""} ${type === "text" && Number.isInteger(optionsOrLimit) ? `maxlength="${optionsOrLimit}"` : ""} ${settings.readonly ? "readonly" : ""} ${val ? `value="${escapeHTML(val)}"` : ""} ${required}></div>`;
 }
 
 const pregnancyVisits = ["Teste de Gravidez / Beta-HCG", "1ª Consulta Pré-Natal", "Consulta de Rotina", "Ultrassom (3 Meses)", "Consulta Trimestral", "Consulta Morfológica (6 Meses)", "Pré-Parto", "Parto", "Pós-Parto"];
@@ -711,10 +753,16 @@ function historyStatus(kind, message) {
   if (el) el.textContent = message;
 }
 
-function applyHistoryFields(form, fields) {
+function applyHistoryFields(form, fields, protect=false) {
   Object.entries(fields || {}).forEach(([name,value]) => {
     const input = form.elements.namedItem(name);
-    if (input) input.value = value ?? "";
+    if (input) {
+      input.value = value ?? "";
+      if(protect && (String(value??"").trim()!=="" || /^(vacina_obs_|gest_consulta_idade_|gest_exame_resultado_)/.test(name))){
+        input.dataset.hpLocked="1";
+        if(input.tagName==="SELECT")input.disabled=true;else input.readOnly=true;
+      }
+    }
   });
 }
 
@@ -740,7 +788,7 @@ async function loadPatientHistory(kind) {
   try {
     const data = await requestHistory(kind,{action:"load",id});
     if (requestId !== historyRequestId || idInput.value.trim() !== id || !activePatientDocument) return;
-    applyHistoryFields(form,data.fields);
+    applyHistoryFields(form,data.fields,true);
     patientHistoryState={kind,id,fields:data.fields || {},found:data.found,gestacao_id:data.gestacao_id || null};
     historyStatus(kind,data.found ? "Histórico recuperado. Os registros existentes serão preservados." : "Nenhum cadastro encontrado. Preencha os dados para criar um novo.");
   } catch (error) {
@@ -757,7 +805,7 @@ async function savePatientHistory(kind, values) {
   const revisionFields=Object.fromEntries(Object.entries(patientHistoryState.fields).filter(([key]) => /_rev_\d+$/.test(key)));
   const submission={...values,...revisionFields};
   if(kind==="pregnancy")submission.gestacao_id=patientHistoryState.gestacao_id || "";
-  return await requestHistory(kind,{action:"save",values:submission,...(kind==="pregnancy"?{atendimento_id:clinicalCompleted.get("prenatal")?.id}:{})});
+  return await requestHistory(kind,{action:"save",values:submission,atendimento_id:clinicalCompleted.get(kind==="pregnancy"?"prenatal":"pediatria")?.id});
 }
 
 // Second copies only search and reproduce an immutable original emission.
@@ -854,7 +902,7 @@ function openPatientForm(selected = null) {
   if(requiredClinicalCode(selected)&&!clinicalCompleted.has(requiredClinicalCode(selected))){alert("Conclua o protocolo obrigatório.");return;}
   if(selected.second&&!hpDocumentPerms.segunda_via_documentos){alert("Segunda via exclusiva do Médico Administrativo e da Direção.");return;}
   clearGeneratedPatientFiles();
-  activePatientDocument = { ...selected.definition, key: selected.key, second: selected.second, sourceName:selected.sourceName };
+  activePatientDocument = { ...selected.definition, key: selected.key, second: selected.second, sourceName:selected.sourceName,protocolCode:selected.protocolCode };
   document.querySelector("#patientForm .patient-submit-btn").hidden=false;
   patientHistoryState = null; patientHistoryLoading = false; historyRequestId++;
   document.getElementById("patientFormTitle").textContent = activePatientDocument.title + (activePatientDocument.second ? " — 2ª VIA" : "");
@@ -909,15 +957,25 @@ function openPatientForm(selected = null) {
     const section = document.getElementById("pregnancyCardFields");
     const update = () => {
       section.hidden = choice.value !== "Sim";
-      section.querySelectorAll("input, select, textarea").forEach(input => input.disabled = section.hidden);
+      section.querySelectorAll("input, select, textarea").forEach(input => input.disabled = section.hidden || (input.tagName==="SELECT"&&input.dataset.hpLocked==="1"));
     };
     choice.addEventListener("change", update);
     document.getElementById("loadPregnancyRecord").addEventListener("click", () => loadPatientHistory("pregnancy"));
     update();
+    loadPatientHistory("pregnancy");
   }
   patientOverlay.classList.add("visible"); patientOverlay.setAttribute("aria-hidden", "false"); document.body.classList.add("modal-open");
+  if(activePatientDocument.key==="pregnancyTest"&&clinicalSession){
+    const f=document.getElementById("patientForm"),b=f.querySelector(".patient-submit-btn"),requestId=++historyRequestId;
+    patientHistoryLoading=true;b.disabled=true;
+    documentControlRequest({action:"protocol_patient",codigo:clinicalSession.codigo,id_paciente:clinicalSession.id_paciente})
+      .then(r=>r.json()).then(data=>{if(historyRequestId===requestId&&data.telefone){f.elements.telefone.value=data.telefone;f.elements.telefone.readOnly=true;}})
+      .catch(e=>{if(historyRequestId===requestId)alert(e.message);})
+      .finally(()=>{if(historyRequestId===requestId){patientHistoryLoading=false;b.disabled=false;}});
+  }
   if (activePatientDocument.kind === "vaccination") {
     document.getElementById("loadVaccinationRecord").addEventListener("click", () => loadPatientHistory("vaccination"));
+    loadPatientHistory("vaccination");
   }
 }
 
@@ -954,6 +1012,7 @@ async function generatePatientPDF() {
   clearGeneratedPatientFiles();
   const emissionId = patientEmissionId;
   let values = Object.fromEntries(new FormData(form).entries());
+  for(const input of form.elements)if(input.dataset.hpLocked==="1"&&input.name&&(!input.closest("#pregnancyCardFields")||!input.closest("#pregnancyCardFields").hidden))values[input.name]=input.value;
   const definition = activePatientDocument;
   const protocolCode=requiredClinicalCode(definition),clinicalSession=clinicalCompleted.get(protocolCode);
   if(protocolCode&&!clinicalSession){alert("Conclua o protocolo obrigatório.");return;}
@@ -970,10 +1029,11 @@ async function generatePatientPDF() {
   const priorText = button.textContent;
   const jobs = definition.key === "prenatal"
     ? [
-        { key: values.ultrassom === "3 meses" ? "ultra3" : "ultra6", title: `Ultrassom - ${values.ultrassom}`, second: false },
+        ...(["3 meses","6 meses"].includes(values.ultrassom) ? [{ key: values.ultrassom === "3 meses" ? "ultra3" : "ultra6", title: `Ultrassom - ${values.ultrassom}`, second: false }] : []),
         ...(values.carteirinha_gestante === "Sim" ? [{key: "gestante", title: "Carteirinha da Gestante", second: false}] : [])
       ]
     : [{key: definition.key, title: definition.title, second: definition.second}];
+  if(!jobs.length){alert("Selecione a ultrassonografia ou a carteirinha da gestante.");return;}
   button.disabled = true; button.textContent = "Gerando PDF…";
   const prepared = [];
   try {
@@ -987,7 +1047,7 @@ async function generatePatientPDF() {
       const id=String(values[historyKind==="vaccination" ? "id_crianca" : "id"]).trim();
       values={...values,...result.fields};
       patientHistoryState={kind:historyKind,id,fields:result.fields,found:true,gestacao_id:result.gestacao_id || null};
-      applyHistoryFields(form,result.fields);
+      applyHistoryFields(form,result.fields,true);
       historyStatus(historyKind,"Histórico atualizado com sucesso.");
       button.textContent="Gerando PDF…";
     }
@@ -1403,15 +1463,16 @@ async function checkHpSession() {
 // A heartbeat is an indication of a reachable open page, never a timeclock.
 let hpPresenceBusy=false,hpPresenceNext=0;
 async function hpPresenceHeartbeat(){
-  if(hpPresenceBusy||Date.now()<hpPresenceNext)return;
+  if(document.hidden||hpPresenceBusy||Date.now()<hpPresenceNext)return;
   hpPresenceBusy=true;hpPresenceNext=Date.now()+60000;
   try{
     // Avoid simultaneous routine Discord renewal when the normal check is running.
     if(hpCheckingSession){hpPresenceNext=Date.now()+10000;return;}
-    if(!document.hidden)await checkHpSession();
+    await checkHpSession();
+    if(document.hidden)return;
     const version=++hpNoticeVersion;
     const response=await fetch("/api/rh/presence",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"heartbeat",notifications:true,admissions:true})});
-    if(response.ok){const d=await response.json();if(d.notifications)rhApplyNoticeSummary(d.notifications,version);if(d.admissions_pending!==undefined)rhApplyAdmissionCount(d.admissions_pending,version);}
+    if(response.ok){const d=await response.json();if(d.notifications)rhApplyNoticeSummary(d.notifications,version);if(d.admissions_pending!==undefined)rhApplyAdmissionCount(d.admissions_pending,version);if(d.progression_pending!==undefined)rhApplyProgressionCount(d.progression_pending,version);}
     if(response.status===429||response.status===503){
       const seconds=Number(response.headers.get("Retry-After"));
       if(Number.isFinite(seconds)&&seconds>0)hpPresenceNext=Math.max(hpPresenceNext,Date.now()+seconds*1000);
@@ -1568,7 +1629,7 @@ async function rhLoadPermissions(){
   let noticePage=0,noticeBusy=false,noticeRevision=0;
   function renderNotices(d){
     if(!d){noticeList.innerHTML='<p class="finance-muted">Notificações temporariamente indisponíveis.</p>';return;}
-    noticeList.innerHTML=d.notificacoes.map(n=>`<article class="finance-card rh-notice-row"><div class="finance-row"><b>${esc(rhNoticeTitle(n))}</b><small class="finance-muted">${esc(fmt(n.registrado_em))}</small></div><p>${esc(n.curso)}${n.destino==="aluno"?"":" · "+esc(n.funcionario_nome)+" | "+esc(n.funcionario_id_cidade)}</p><small class="finance-muted">${n.destino==="aluno"?"Aluno":n.destino==="instrutor"?"Instrutor":"Direção"} · ${esc(n.autor_nome)}</small>${n.horario_em?`<p>Horário: ${esc(fmt(n.horario_em))}</p>`:""}<div class="finance-actions"><button type="button" class="finance-button ${n.exige_acao?"primary":""}" data-rhn-action="${n.formacao_id?"formacao":"target"}" data-id="${esc(n.formacao_id?n.funcionario_id_cidade:n.solicitacao_id)}" data-destination="${esc(n.destino)}" data-group="${specializationIcons[n.curso_codigo]?"especializacao":"formacao"}">${n.formacao_id?"Ver ficha funcional":n.exige_acao?"Ver solicitação · ação necessária":"Ver solicitação"}</button>${!n.exige_acao?`<button class="finance-button" type="button" data-rhn-action="ack" data-id="${esc(n.id)}">Ciente</button>`:""}</div></article>`).join("")||
+    noticeList.innerHTML=d.notificacoes.map(n=>`<article class="finance-card rh-notice-row"><div class="finance-row"><b>${esc(rhNoticeTitle(n))}</b><small class="finance-muted">${esc(fmt(n.registrado_em))}</small></div><p>${esc(n.curso)}</p><p>Aluno: ${esc(n.funcionario_nome)} | ${esc(n.funcionario_id_cidade)}</p><small class="finance-muted">${rhNoticeAuthorRole(n)} · ${esc(n.autor_nome)}</small>${n.horario_em?`<p>Horário: ${esc(fmt(n.horario_em))}</p>`:""}<div class="finance-actions"><button type="button" class="finance-button ${n.exige_acao?"primary":""}" data-rhn-action="${n.formacao_id?"formacao":"target"}" data-id="${esc(n.formacao_id?n.funcionario_id_cidade:n.solicitacao_id)}" data-destination="${esc(n.destino)}" data-group="${specializationIcons[n.curso_codigo]?"especializacao":"formacao"}">${n.formacao_id?"Ver ficha funcional":n.exige_acao?"Ver solicitação · ação necessária":"Ver solicitação"}</button>${!n.exige_acao?`<button class="finance-button" type="button" data-rhn-action="ack" data-id="${esc(n.id)}">Ciente</button>`:""}</div></article>`).join("")||
       '<p class="finance-muted">Nenhuma notificação nesta página.</p>';
     noticeList.innerHTML+=`<div class="finance-actions">${noticePage>0?'<button class="finance-button" type="button" data-rhn-action="previous">Anterior</button>':""}${d.mais?'<button class="finance-button" type="button" data-rhn-action="next">Próxima</button>':""}</div>`;
   }
@@ -1650,7 +1711,7 @@ async function rhLoadPermissions(){
       ${r.pode_emitir?`<details class="rh-course-decision"><summary>${r.certificado_emitido_em?"Baixar certificado":"Emitir certificado"}</summary><form data-rhc-certificate data-id="${esc(r.id)}" data-course="${esc(r.curso_codigo)}"><label>Fonte da assinatura<select name="fonte" required>${(r.certificado_fonte?[r.certificado_fonte]:r.fontes).map(f=>`<option value="${esc(f)}">${esc(signatureDisplayName(f))}</option>`).join("")}</select></label><button type="submit" class="finance-button primary">Gerar e baixar PDF</button></form></details>`:""}`;
   }
   function rowsMarkup(rows){
-    return rows.length?rows.map(r=>`<article class="finance-card rh-course-row"><div class="finance-row"><b>${esc(r.curso)}</b><span class="${["recusado","reprovado","cancelado"].includes(r.situacao)?"finance-red":["agendado","aprovado"].includes(r.situacao)?"finance-green":"finance-gold"}">${esc(r.situacao_texto)}</span></div>${mode==="instructor"?`<p><b>${esc(r.funcionario_nome)} | ${esc(r.funcionario_id_cidade)}</b> · ${esc(r.funcionario_cargo)}</p>`:""}<p>Data pretendida: ${esc(fmt(r.pretendido_em))}</p>${r.agendado_em?`<p>Agendado: ${esc(fmt(r.agendado_em))}</p>`:""}${r.proposto_em?`<p>Horário proposto: ${esc(fmt(r.proposto_em))}</p>`:""}${r.instrutor_nome?`<p>Instrutor: ${esc(r.instrutor_nome)}</p>`:""}${r.observacao?`<p>${esc(r.observacao)}</p>`:""}<small class="finance-muted">${r.regularizada?"Regularizada por certificado existente":r.discord_publicado?"Comunicado publicado no Discord":r.discord_entrega_incerta?"Entrega não confirmada · consulte o RH":"Publicação no Discord pendente"}</small>${r.regularizada&&r.certificado_situacao?`<p class="${r.certificado_situacao==="emitido"?"finance-green":"finance-gold"}">${r.certificado_situacao==="emitido"?(r.discord_certificado_publicado?"Certificado publicado no Discord":"Certificado emitido"):"Certificado pendente de emissão"}</p>`:""}${r.regularizada&&r.data_conclusao?`<p>Conclusão: ${esc(r.data_conclusao.split("-").reverse().join("/"))}</p>`:""}${r.discord_canal_separado&&r.certificado_emitido_em?'<p class="finance-muted">'+(r.discord_certificado_publicado?"Certificado publicado no Discord":r.discord_certificado_entrega_incerta?"Entrega do certificado não confirmada · consulte o RH":"Publicação do certificado pendente")+'</p>':""}${specializationActions(r)}${rowActions(r)}</article>`).join(""):'<p class="finance-muted">Nenhuma solicitação encontrada.</p>';
+    return rows.length?rows.map(r=>`<article class="finance-card rh-course-row"><div class="finance-row"><b>${esc(r.curso)}</b><span class="${["recusado","reprovado","cancelado"].includes(r.situacao)?"finance-red":["agendado","aprovado"].includes(r.situacao)?"finance-green":"finance-gold"}">${esc(r.situacao_texto)}</span></div>${r.funcionario_nome?`<p><b>Aluno: ${esc(r.funcionario_nome)} | ${esc(r.funcionario_id_cidade)}</b> · ${esc(r.funcionario_cargo)}</p>`:""}<p>Data pretendida: ${esc(fmt(r.pretendido_em))}</p>${r.agendado_em?`<p>Agendado: ${esc(fmt(r.agendado_em))}</p>`:""}${r.proposto_em?`<p>Horário proposto: ${esc(fmt(r.proposto_em))}</p>`:""}${r.instrutor_nome?`<p>Instrutor: ${esc(r.instrutor_nome)}</p>`:""}${r.observacao?`<p>${esc(r.observacao)}</p>`:""}<small class="finance-muted">${r.regularizada?"Regularizada por certificado existente":r.discord_publicado?"Comunicado publicado no Discord":r.discord_entrega_incerta?"Entrega não confirmada · consulte o RH":"Publicação no Discord pendente"}</small>${r.regularizada&&r.certificado_situacao?`<p class="${r.certificado_situacao==="emitido"?"finance-green":"finance-gold"}">${r.certificado_situacao==="emitido"?(r.discord_certificado_publicado?"Certificado publicado no Discord":"Certificado emitido"):"Certificado pendente de emissão"}</p>`:""}${r.regularizada&&r.data_conclusao?`<p>Conclusão: ${esc(r.data_conclusao.split("-").reverse().join("/"))}</p>`:""}${r.discord_canal_separado&&r.certificado_emitido_em?'<p class="finance-muted">'+(r.discord_certificado_publicado?"Certificado publicado no Discord":r.discord_certificado_entrega_incerta?"Entrega do certificado não confirmada · consulte o RH":"Publicação do certificado pendente")+'</p>':""}${specializationActions(r)}${rowActions(r)}</article>`).join(""):'<p class="finance-muted">Nenhuma solicitação encontrada.</p>';
   }
   async function load(page=0){
     const query=mode==="instructor"?{action:"course_instructor_list",offset:page,curso:courseFilter,grupo:courseGroup}:{action:"course_list",offset:page};if(targetId)query.id=targetId;const d=await request(query);offset=page;next=d.next_offset;today=d.hoje;
@@ -1949,28 +2010,34 @@ function rhExamFormQuestions(fields){
   overlay.innerHTML='<section class="finance-modal rh-modal" role="dialog" aria-modal="true" aria-labelledby="rh-admission-title"><header class="finance-header"><div><h2 id="rh-admission-title">📅 Avaliação de funcionários</h2></div><button type="button" class="summary-close" data-rha-action="close" aria-label="Fechar">×</button></header><div class="finance-body rh-admission-body"></div><div class="finance-status rh-admission-status" role="status"></div></section>';
   document.body.append(overlay);
   const body=overlay.querySelector(".rh-admission-body"),status=overlay.querySelector(".rh-admission-status"),esc=escapeHTML;
-  let busy=false,opener=null,offset=0;
+  let busy=false,opener=null,offset=0,tab="admissions";
   async function request(data){
     const version=++hpNoticeVersion;
     const response=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
     const d=await response.json().catch(()=>({}));if(!response.ok)throw new Error(d.message||"Não foi possível consultar as avaliações.");
-    rhApplyAdmissionCount(d.pendentes,version);return d;
+    if(data.action.startsWith("progression_"))rhApplyProgressionCount(d.pendentes,version);else rhApplyAdmissionCount(d.pendentes,version);return d;
   }
   async function load(page=0){
-    const d=await request({action:"admissions_list",offset:page});offset=page;
-    body.innerHTML=`<div class="finance-card"><span class="finance-muted">Avaliações pendentes</span><strong class="finance-gold"> ${esc(d.pendentes)}</strong></div>${d.funcionarios.length?d.funcionarios.map(f=>`<article class="finance-card"><div class="finance-row"><b>${esc(f.nome)} | ${esc(f.id_cidade)}</b><span class="finance-gold">${esc(f.dias_servico)} dias</span></div><p>${esc(f.cargo)}</p><small class="finance-muted">Admissão: ${esc(f.data_admissao.split("-").reverse().join("/"))}</small><div class="finance-actions"><button type="button" class="finance-button primary" data-rha-action="ack" data-employee="${esc(f.funcionario_discord_id)}" data-admitted="${esc(f.data_admissao)}">Ciente</button></div></article>`).join(""):'<p class="finance-muted">Nenhuma avaliação pendente.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rha-action="previous">Anterior</button>':""}${d.mais?'<button type="button" class="finance-button" data-rha-action="next">Próxima</button>':""}</div>`;
+    const d=await request({action:tab+"_list",offset:page});offset=page;
+    const tabs=`<div class="finance-actions"><button type="button" class="finance-button ${tab==="admissions"?"primary":""}" data-rha-action="tab-admissions">Admissões (${hpAdmissionPending})</button><button type="button" class="finance-button ${tab==="progression"?"primary":""}" data-rha-action="tab-progression">Progressão (${hpProgressionPending})</button></div>`;
+    if(tab==="progression"){
+      const labels={dias:"Dias no nível",repasse:"Repasse confirmado",formacoes:"Formações",especializacoes:"Especializações",consultas:"Consultas",consultas_supervisionadas:"Consultas supervisionadas",atendimentos_especializados:"Atendimentos especializados",profissionais_formados:"Profissionais formados"};
+      body.innerHTML=tabs+`<p class="finance-muted">Metas verificadas pelo sistema. Os critérios manuais devem ser conferidos antes da promoção.</p>${d.funcionarios.length?d.funcionarios.map(f=>`<article class="finance-card"><b>${esc(f.nome)} | ${esc(f.id_cidade)}</b><p>${esc(f.cargo)} → ${esc(f.destino)}</p><small class="finance-muted">Desde ${esc(f.inicio_periodo.split("-").reverse().join("/"))}</small>${Object.entries(f.metricas).map(([k,v])=>`<div class="finance-row"><span>${esc(labels[k]||k.replaceAll("_"," "))}</span><b>${esc(v===null?"Conferência manual":k==="repasse"?Number(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):v)}</b></div>`).join("")}<p><b>Conferência manual</b></p><ul>${f.criterios_manuais.map(v=>`<li>${esc(v)}</li>`).join("")}</ul><div class="finance-actions"><button class="finance-button primary" type="button" data-rha-action="ack" data-employee="${esc(f.funcionario_discord_id)}" data-week="${esc(f.semana)}">Ciente</button></div></article>`).join(""):'<p class="finance-muted">Nenhuma avaliação de progressão pendente.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rha-action="previous">Anterior</button>':""}${d.mais?'<button type="button" class="finance-button" data-rha-action="next">Próxima</button>':""}</div>`;return;
+    }
+    body.innerHTML=tabs+`<div class="finance-card"><span class="finance-muted">Avaliações pendentes</span><strong class="finance-gold"> ${esc(d.pendentes)}</strong></div>${d.funcionarios.length?d.funcionarios.map(f=>`<article class="finance-card"><div class="finance-row"><b>${esc(f.nome)} | ${esc(f.id_cidade)}</b><span class="finance-gold">${esc(f.dias_servico)} dias</span></div><p>${esc(f.cargo)}</p><small class="finance-muted">Admissão: ${esc(f.data_admissao.split("-").reverse().join("/"))}</small><div class="finance-actions"><button type="button" class="finance-button primary" data-rha-action="ack" data-employee="${esc(f.funcionario_discord_id)}" data-admitted="${esc(f.data_admissao)}">Ciente</button></div></article>`).join(""):'<p class="finance-muted">Nenhuma avaliação pendente.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rha-action="previous">Anterior</button>':""}${d.mais?'<button type="button" class="finance-button" data-rha-action="next">Próxima</button>':""}</div>`;
   }
   async function run(task){
     if(busy)return;busy=true;status.textContent="Aguarde…";overlay.querySelectorAll("button").forEach(b=>b.disabled=true);
     try{await task();status.textContent="";}catch(e){status.textContent=e.message;}finally{busy=false;overlay.querySelectorAll("button").forEach(b=>b.disabled=false);}
   }
   function close(){if(busy)return;overlay.hidden=true;body.replaceChildren();status.textContent="";document.body.classList.remove("modal-open");opener?.focus();}
-  document.addEventListener("click",e=>{const b=e.target.closest("[data-rh-open='admissions']");if(!b||!overlay.hidden)return;opener=b;overlay.hidden=false;document.body.classList.add("modal-open");overlay.querySelector("[data-rha-action='close']").focus();run(()=>load());});
+  document.addEventListener("click",e=>{const b=e.target.closest("[data-rh-open='admissions']");if(!b||!overlay.hidden)return;opener=b;tab=hpProgressionPending&&!hpAdmissionPending?"progression":"admissions";overlay.hidden=false;document.body.classList.add("modal-open");overlay.querySelector("[data-rha-action='close']").focus();run(()=>load());});
   overlay.addEventListener("click",e=>{
     if(e.target===overlay){close();return;}const b=e.target.closest("[data-rha-action]");if(!b)return;
     const a=b.dataset.rhaAction;if(a==="close")close();
+    else if(a==="tab-admissions"||a==="tab-progression")run(async()=>{tab=a.slice(4);await load(0);});
     else if(a==="next"||a==="previous")run(()=>load(Math.max(0,offset+(a==="next"?20:-20))));
-    else if(a==="ack")run(async()=>{await request({action:"admissions_ack",employee:b.dataset.employee,admitted:b.dataset.admitted});await load(0);});
+    else if(a==="ack")run(async()=>{await request(tab==="progression"?{action:"progression_ack",employee:b.dataset.employee,week:b.dataset.week}:{action:"admissions_ack",employee:b.dataset.employee,admitted:b.dataset.admitted});await load(0);});
   });
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!overlay.hidden){e.preventDefault();close();}});
 })();
@@ -1995,6 +2062,9 @@ function rhExamFormQuestions(fields){
       sincronizacao_discord:{"Atualizacao automatica dos dados do Discord":"Atualização automática dos dados do Discord"},
       alteracao_discord_conferida:{"Alteracao no Discord conferida manualmente pelo RH":"Alteração no Discord conferida manualmente pelo RH"}
     };
+    if(record.tipo_movimentacao==="curso_aprovado"&&typeof record.observacao==="string"){
+      return record.observacao.replace(/^Conclusao(?=[: ]|$)/,"Conclusão");
+    }
     return automatic[record.tipo_movimentacao]?.[record.observacao] || record.observacao;
   }
   function metric(name,value){return `<div class="finance-card rh-record-metric"><span class="finance-muted">${name}</span><strong>${esc(value)}</strong></div>`;}
@@ -2150,7 +2220,7 @@ function rhExamFormQuestions(fields){
     const d=await request({action:"movement_context",id_cidade:target,offset:page});ticket=d.ticket;offset=page;next=d.next_offset;destinations=d.destinos||{};
     identity.textContent=d.funcionario.nome+" | "+d.funcionario.id_cidade+" · "+d.funcionario.cargo;
     const fmt=v=>v?new Date(v).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}):"—";
-    body.innerHTML=`${d.alteracao_pendente?'<p class="finance-gold">Existe uma alteração de cargo aguardando confirmação no Discord.</p>':""}${d.tipos.length?`<form class="rh-mov-form"><label>Procedimento<select name="tipo" required><option value="">Selecione a movimentação</option>${d.tipos.map(t=>`<option value="${t}">${esc(labels[t])}</option>`).join("")}</select></label><label data-mov-main hidden>Cargo principal de destino<select name="cargo_principal"></select></label><label data-mov-dest hidden><span data-mov-dest-label>Cargo de destino</span><select name="cargo_destino"><option value="">Selecione o cargo</option></select></label><label data-mov-date hidden>Data de admissão<input type="date" name="data_admissao" max="${esc(d.hoje)}" value="${esc(d.hoje)}"></label><label>Observação<textarea name="observacao" maxlength="500" rows="3"></textarea></label><button type="submit" class="finance-button primary">Registrar movimentação</button></form>`:""}<h3 class="rh-section-title">Movimentações registradas</h3>${d.rows.length?d.rows.map(r=>`<article class="finance-card"><div class="finance-row"><b>${esc(labels[r.tipo]||r.tipo)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${r.cargo_destino?`<p>${esc(r.cargo_anterior)} → ${esc(r.cargo_destino)}</p>`:""}${r.data_admissao?`<p>Admissão: ${esc(r.data_admissao.split("-").reverse().join("/"))}</p>`:""}${r.observacao?`<p class="rh-record-note">${esc(r.observacao)}</p>`:""}<p class="finance-muted">Responsável: ${esc(r.responsavel_nome)} · ${esc(r.responsavel_cargo)}</p><p class="${r.situacao_discord==="pendente"?"finance-gold":"finance-muted"}">${esc(discordState[r.situacao_discord])}</p>${r.retificada?'<p class="finance-muted">Registro retificado em auditoria · comunicado original preservado</p>':r.discord_publicado?'<p class="finance-muted">Publicado no Discord</p>':r.discord_entrega_incerta?'<p class="finance-gold">Entrega incerta — consulte o RH.</p>':`<button type="button" class="finance-button" data-rhmove-action="publish" data-id="${esc(r.id)}">Publicar no Discord</button>`}${r.pode_conferir?`<button type="button" class="finance-button" data-rhmove-action="confirm" data-id="${esc(r.id)}">Confirmar alteração manual no Discord</button>`:""}</article>`).join(""):'<p class="finance-muted">Nenhuma movimentação registrada.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhmove-action="previous">Anterior</button>':""}${next!==null?'<button type="button" class="finance-button" data-rhmove-action="next">Próxima</button>':""}</div>`;
+    body.innerHTML=`${d.alteracao_pendente?'<p class="finance-gold">Existe uma alteração de cargo aguardando confirmação no Discord.</p>':""}${d.tipos.length?`<form class="rh-mov-form"><label>Procedimento<select name="tipo" required><option value="">Selecione a movimentação</option>${d.tipos.map(t=>`<option value="${t}">${esc(labels[t])}</option>`).join("")}</select></label><label data-mov-main hidden>Cargo principal de destino<select name="cargo_principal"></select></label><label data-mov-dest hidden><span data-mov-dest-label>Cargo de destino</span><select name="cargo_destino"><option value="">Selecione o cargo</option></select></label><label data-mov-date hidden>Data de admissão<input type="date" name="data_admissao" max="${esc(d.hoje)}" value="${esc(d.hoje)}"></label><label>Observação<textarea name="observacao" maxlength="500" rows="3"></textarea></label><button type="submit" class="finance-button primary">Registrar movimentação</button></form>`:""}<h3 class="rh-section-title">Movimentações registradas</h3>${d.rows.length?d.rows.map(r=>`<article class="finance-card"><div class="finance-row"><b>${esc(labels[r.tipo]||r.tipo)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${r.cargo_destino?`<p>${esc(r.cargo_anterior)} → ${esc(r.cargo_destino)}</p>`:""}${r.data_admissao?`<p>Admissão: ${esc(r.data_admissao.split("-").reverse().join("/"))}</p>`:""}${r.observacao?`<p class="rh-record-note">${esc(r.observacao)}</p>`:""}<p class="finance-muted">Responsável: ${esc(r.responsavel_nome)} · ${esc(r.responsavel_cargo)}</p><p class="${r.situacao_discord==="pendente"?"finance-gold":"finance-muted"}">${esc(discordState[r.situacao_discord])}</p>${r.retificada?'<p class="finance-muted">Registro retificado em auditoria · comunicado original preservado</p>':r.discord_publicado?'<p class="finance-muted">Publicado no Discord</p>':r.discord_entrega_incerta?'<p class="finance-gold">Entrega incerta — consulte o RH.</p>':r.pode_publicar?`<button type="button" class="finance-button" data-rhmove-action="publish" data-id="${esc(r.id)}">Publicar no Discord</button>`:r.tipo==="alteracao_funcao"?'<p class="finance-muted">Alteração de função — registro interno</p>':""}${r.pode_conferir?`<button type="button" class="finance-button" data-rhmove-action="confirm" data-id="${esc(r.id)}">Confirmar alteração manual no Discord</button>`:""}</article>`).join(""):'<p class="finance-muted">Nenhuma movimentação registrada.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhmove-action="previous">Anterior</button>':""}${next!==null?'<button type="button" class="finance-button" data-rhmove-action="next">Próxima</button>':""}</div>`;
     syncForm();
   }
   async function run(task){if(busy)return;setBusy(true);status.textContent="Aguarde…";try{status.textContent=await task()||"";}catch(e){status.textContent=e.message;}finally{setBusy(false);}}

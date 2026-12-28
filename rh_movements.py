@@ -52,7 +52,7 @@ def movement_destinations(repo,person):
         dest=r.get("codigo");n=r.get("nivel_progressao")
         if dest not in ROLE_NAMES or dest in DIRECTION|{"jovem_aprendiz",code} or r.get("tipo")!="carreira" or not re.fullmatch(r"[0-9]{17,20}",str(r.get("discord_role_id") or "")) or type(n) is not int:continue
         entry={"codigo":dest,"nome":ROLE_NAMES[dest]}
-        if n==level+1:
+        if n==level+1 and r.get("cargo_principal") is True:
             main=mains.get(n)
             if not main:raise RepositoryError("Cargo principal do próximo nível não configurado.")
             result["promocao"].append({**entry,"nivel":n,"principal_codigo":main["codigo"],"principal_nome":ROLE_NAMES[main["codigo"]]})
@@ -72,7 +72,7 @@ def movement_public(r,actor,role):
         "discord_publicado":bool(r.get("discord_publicado_em")),
         "discord_entrega_incerta":bool(r.get("discord_entrega_incerta")),
         "retificada":r.get("retificada") is True,
-        "pode_publicar":not r.get("retificada") and not r.get("discord_publicado_em") and not r.get("discord_entrega_incerta"),
+        "pode_publicar":r.get("tipo")!="alteracao_funcao" and not r.get("retificada") and not r.get("discord_publicado_em") and not r.get("discord_entrega_incerta"),
         "pode_conferir":not r.get("retificada") and r.get("situacao_discord")=="pendente" and r.get("funcionario_discord_id")!=actor["discord_id"] and (r.get("cargo_anterior") not in DIRECTION or role in DIRECTION)
     }
 
@@ -202,5 +202,8 @@ def movement_action(config,payload,actor,repo=None):
     if row.get("situacao_discord")=="pendente":message+=" Realize a alteração no Discord e confirme manualmente."
     elif action=="movement_confirm":message="Conferência manual registrada."
     elif action=="movement_publish":message=""
-    row,delivery=deliver(repo,row,lambda r:movement_embed(r,movement_conference(repo,r)))
+    if row.get("tipo")=="alteracao_funcao":
+        delivery="Alteração de função registrada no histórico, sem comunicado de promoção."
+    else:
+        row,delivery=deliver(repo,row,lambda r:movement_embed(r,movement_conference(repo,r)))
     return {"ok":True,"row":movement_public(row,actor,role),"message":(message+" "+delivery).strip()}

@@ -12,6 +12,7 @@ TZ=ZoneInfo("America/Sao_Paulo")
 
 MAX_PDF_BYTES=4_000_000
 DOCUMENT_COLOR=0x95A5A6
+PSYCHOLOGY_COLORS={"Laudo Psicológico - Adoção":0x36A269,"Laudo Psicológico - Porte de Armas":0xE58A3B,"Laudo Psicológico - Jovem Aprendiz":0x3983C9}
 COMPONENTS_V2=32768
 DOCS={
  "adoption":("PSICOLOGIA","Laudo Psicológico - Adoção"),
@@ -204,6 +205,7 @@ def verify_ticket(config,actor,ticket,pdf):
     return channel,title,data.get("details")
 
 def webhook_url(channel):
+    if (os.environ.get("VERCEL_ENV")=="preview" or os.environ.get("HP_HOMOLOGACAO")=="1"):raise DeliveryError("Publicação no Discord bloqueada na homologação.")
     value=os.environ.get("DISCORD_WEBHOOK_"+channel,"").strip()
     p=urlsplit(value)
     if p.scheme!="https" or p.netloc not in ("discord.com","discordapp.com") or p.fragment or p.query or not re.fullmatch(r"/api(?:/v\d+)?/webhooks/\d+/[\w-]+/?",p.path):
@@ -219,7 +221,7 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
     filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
     content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA","GAM"))
-    payload=document_components(content,[{"id":0,"filename":filename}])
+    payload=document_components(content,[{"id":0,"filename":filename}],color=PSYCHOLOGY_COLORS.get(title,DOCUMENT_COLOR) if channel=="PSICOLOGIA" else DOCUMENT_COLOR)
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
         +json.dumps(payload,ensure_ascii=False).encode()+b"\r\n"

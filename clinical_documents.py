@@ -25,6 +25,7 @@ REQUIRED_FIELDS={
  "dna":"nome_pai id_pai nome_mae id_mae nome id nascimento material data_coleta resultado",
 }
 STATUS=("NORMAL","ALTERADO")
+BLOOD_TYPES=frozenset(a+" "+b for a in ("A","B","AB","O") for b in ("+","-"))
 BINARY=("POSITIVO","NEGATIVO")
 TOXO=("SUSCETÍVEL","IMUNIDADE PREGRESSA","INFECÇÃO AGUDA/RECENTE")
 ALTERATIONS=("13","18","21","Sexuais")
@@ -49,6 +50,9 @@ def validate_fields(key,values,actor=None):
             except ValueError:raise ValueError("Data inválida.") from None
             v[field]=dt.strftime("%d/%m/%Y")
     if key=="blood":
+        blood=values.get("tipo_sanguineo")
+        if blood not in BLOOD_TYPES:raise ValueError("Selecione o tipo sanguíneo.")
+        v["tipo_sanguineo"]=blood
         if any(v[f] not in STATUS for f in ("serie_vermelha","serie_branca","serie_plaquetaria")):raise ValueError("Selecione os resultados das três séries.")
     elif key in ("urine","dna"):
         if v["resultado"] not in BINARY:raise ValueError("Selecione o resultado do exame.")
@@ -69,6 +73,7 @@ def game_results(key,v):
     vals=dict(v);colors={}
     def flag(field,altered):colors[field]=RED if altered else GREEN
     if key=="blood":
+        vals["tipagem_display"]="[ "+v["tipo_sanguineo"]+" ]"
         r,w,p=(v[f]=="ALTERADO" for f in ("serie_vermelha","serie_branca","serie_plaquetaria"))
         vals.update(rbc="3,50" if r else "4,65",hgb="10,5" if r else "13,8",
                     hct="32,0" if r else "41,0",wbc="12.500" if w else "7.800",
