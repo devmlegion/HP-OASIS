@@ -49,7 +49,7 @@ def render_identification(row):
         f=fitz.Font(fontfile=str(path));fn="hpCMOPortador";p.insert_font(fontname=fn,fontfile=str(path))
         x,y=position(267,451);size=min((27 if row["fonte"]=="Diretora" else 40)*w/896,390*w/896/max(f.text_length(name,fontsize=1),.01))
         if size<3:raise ValueError("Assinatura muito longa.")
-        signature_options={"color":(0,0,0),"fill":(0,0,0),"render_mode":2 if row["fonte"]=="Diretor" else 0,"border_width":.06}
+        signature_options={"color":(0,0,0),"fill":(0,0,0),"render_mode":2 if row["fonte"]=="Diretor" else 0,"border_width":.022 if row["fonte"]=="Diretor" else .06}
         # Measure visible ink, not the font's nominal descender (some cursive
         # fonts have very large or inaccurate metrics). Align to the printed line.
         with fitz.open() as measure:

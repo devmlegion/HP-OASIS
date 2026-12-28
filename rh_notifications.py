@@ -71,6 +71,8 @@ def consult(repo,actor,offset=0,limit=20):
         if nid in seen:invalid()
         seen.add(nid)
         safe.append({k:r.get(k) for k in ("id","solicitacao_id","formacao_id","tipo","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","horario_em","registrado_em","destino","exige_acao")})
+        if r["tipo"]=="curso_reagendamento_aceito" and isinstance(r.get("instrutor_nome"),str) and r["instrutor_nome"].strip():
+            safe[-1]["instrutor_nome"]=r["instrutor_nome"]
     return {**{k:data[k] for k in COUNTS},"notificacoes":safe,
             "mais":data["mais"],"proximo_offset":data["proximo_offset"]}
 

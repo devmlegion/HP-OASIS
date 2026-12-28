@@ -77,6 +77,28 @@ class SupabaseRepository:
                     if detail.get("code")=="P0001" and detail.get("message") in messages:
                         raise RepositoryError(messages[detail["message"]]) from None
                 except (ValueError,OSError,AttributeError):pass
+            if resource in ("rpc/hp_psicologia_iniciar_v2","rpc/hp_psicologia_estado_v2","rpc/hp_atendimento_iniciar","rpc/hp_atendimento_emitir","rpc/hp_atendimento_finalizar") and exc.code==400:
+                messages={
+                    "Laudo dentro do prazo de validade":"Laudo dentro do prazo de validade. Aguarde o término do prazo para nova avaliação.",
+                    "Laudo de adocao ja emitido. Solicite segunda via":"Laudo de adoção já emitido. Solicite a segunda via.",
+                    "Laudo original ja emitido. Selecione somente consulta para reavaliacao":"Laudo original já emitido. Selecione somente consulta para reavaliação.",
+                    "Laudo original ja emitido":"Laudo original já emitido. Não é permitido gerar outro.",
+                    "Reavaliacao nao gera novo laudo":"Reavaliação não gera novo laudo.",
+                    "Laudo original nao localizado":"Laudo original não localizado. Selecione a primeira avaliação e o laudo.",
+                    "Estabelecimento anterior divergente":"Estabelecimento anterior divergente do histórico.",
+                    "Selecione mudanca de estabelecimento":"Selecione Mudança de estabelecimento.",
+                    "Informe estabelecimentos diferentes":"Informe estabelecimentos diferentes.",
+                    "Informe o estabelecimento":"Informe o estabelecimento.",
+                    "Informe o estabelecimento antes da emissao":"Informe o estabelecimento no protocolo antes da emissão.",
+                    "Paciente ja possui atendimento deste tipo em andamento":"Paciente já possui atendimento deste tipo em andamento.",
+                    "Atendimento ja concluido. Localize o atendimento original ou consulte a Direcao":"Atendimento já concluído. Localize o atendimento original ou consulte a Direção.",
+                    "Atendimentos pendentes duplicados. Consulte a Direcao":"Atendimentos pendentes duplicados. Consulte a Direção.",
+                }
+                try:
+                    detail=json.loads(exc.read(8192))
+                    if detail.get("code")=="P0001" and detail.get("message") in messages:
+                        raise RepositoryError(messages[detail["message"]]) from None
+                except (ValueError,OSError,AttributeError):pass
             raise RepositoryError("Não foi possível acessar o histórico no Supabase.") from None
         except (OSError,ValueError):
             # Never expose credentials, URL, or private database error details.

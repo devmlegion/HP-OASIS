@@ -247,7 +247,7 @@ class handler(BaseHTTPRequestHandler):
                     result=reprint_action(payload,actor)
                     if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
                     return self.json(200,result)
-                if str(payload.get("action","")).startswith("protocol_"):
+                if str(payload.get("action","")).startswith(("protocol_","psychology_")):
                     return self.json(200,protocol_action(payload,actor))
                 if payload.get("action") in ("prontuario_list","prontuario_complemento"):
                     return self.json(200,records_action(payload,actor))
@@ -360,6 +360,8 @@ class handler(BaseHTTPRequestHandler):
                     if needs_protocol:
                         receipt=issue_protocol(self.current_rh(config),SupabaseRepository(),key,payload["atendimento_id"],document_details(key,values,issued),issued,values,original)
                         if receipt.get("repetido") is True:
+                            if key in ("adoption","weapons","apprentice"):
+                                raise RepositoryError("Laudo original já emitido. Não é permitido gerar outro.")
                             issued=datetime.fromisoformat(receipt["emitido_em"].replace("Z","+00:00")).astimezone(TZ)
                             pdf=render_document(key,values,False,issued=issued)
                             ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=True)

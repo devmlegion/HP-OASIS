@@ -236,7 +236,7 @@ def records_action(payload, actor, repo=None):
     scope=record_scope(identity); write=record_scope(identity,True)
     from rh_clinical_protocols import protocol_scope
     protocol_read=scope | protocol_scope(identity)
-    fields=("id","tipo_documento","id_paciente","nome_paciente","profissional_nome","laudo","observacoes","registrado_em","complemento_de","protocolo","iniciado_em","finalizado_em","atendimento")
+    fields=("id","tipo_documento","id_paciente","nome_paciente","profissional_nome","laudo","observacoes","registrado_em","complemento_de","protocolo","iniciado_em","finalizado_em","atendimento","modalidade","estabelecimento","estabelecimento_anterior")
     rows=[]
     for row in data["rows"]:
         if (not isinstance(row,dict) or row.get("tipo_documento") not in (protocol_read if row.get("protocolo") is True else scope)

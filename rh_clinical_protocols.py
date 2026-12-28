@@ -29,6 +29,7 @@ def result_dict(result):
     return result
 
 REGISTRY_CODES={"pediatria","obstetricia","prenatal"}
+PSYCHOLOGY_DOCUMENTS={"adoption","weapons","apprentice"}
 
 def patient_profile(repo,code,value,uid):
     if code not in REGISTRY_CODES:raise ValueError("Cadastro não aplicável.")
@@ -49,6 +50,8 @@ def protocol_action(payload, actor, repo=None):
     schemas={
         "protocol_start":{"action","codigo","id_paciente","nome_paciente"},
         "protocol_patient":{"action","codigo","id_paciente"},
+        "psychology_status":{"action","codigo","id_paciente"},
+        "psychology_start":{"action","codigo","id_paciente","nome_paciente","modalidade","estabelecimento","anterior"},
         "protocol_finish":{"action","id","respostas","laudo"},
         "protocol_recover":{"action","codigo","id_paciente"},
         "protocol_manage_read":{"action","codigo"},
@@ -84,6 +87,13 @@ def protocol_action(payload, actor, repo=None):
                 seen.add(nq["pergunta"].casefold()); normalized.append(nq)
             questions=normalized
         return result_dict(repo._request("rpc/hp_protocolo_gerenciar",payload={"p_func":uid,"p_codigo":code,"p_base":base,"p_questoes":questions}))
+    if action=="psychology_status":
+        code=payload["codigo"];city=city_id(payload["id_paciente"])
+        if code not in scope or code not in PSYCHOLOGY_DOCUMENTS:raise PermissionError("Atendimento exclusivo da Psicologia.")
+        if not city.lstrip("0"):raise ValueError("Informe um ID válido.")
+        data=result_dict(repo._request("rpc/hp_psicologia_estado_v2",payload={"p_func":uid,"p_tipo":code,"p_paciente":city}))
+        if type(data.get("vigente")) is not bool:raise RepositoryError("Validade indisponível.")
+        return {k:data.get(k) for k in ("original_emitido_em","ultima_avaliacao_em","valido_ate","vigente","estabelecimento")}
     if action=="protocol_patient":
         if payload["codigo"] not in scope:raise PermissionError("Especialidade não autorizada.")
         return patient_profile(repo,payload["codigo"],payload["id_paciente"],uid)
@@ -103,9 +113,23 @@ def protocol_action(payload, actor, repo=None):
             if code in REGISTRY_CODES:clean["id_cadastro"]=city
             rows.append(clean)
         return {"rows":rows}
-    if action=="protocol_start":
+    if action=="psychology_start":
+        code=payload["codigo"];city=city_id(payload["id_paciente"]);name=clean_text(payload["nome_paciente"],150)
+        mode=payload["modalidade"]
+        if code not in scope or code not in PSYCHOLOGY_DOCUMENTS:raise PermissionError("Atendimento exclusivo da Psicologia.")
+        if not city.lstrip("0") or mode not in ("emissao","reavaliacao","mudanca_estabelecimento"):
+            raise ValueError("Atendimento inválido.")
+        establishment=clean_text(payload["estabelecimento"],150) if payload["estabelecimento"] is not None else None
+        previous=clean_text(payload["anterior"],150) if payload["anterior"] is not None else None
+        if (code=="apprentice") != bool(establishment) or (mode!="mudanca_estabelecimento" and previous is not None) or (mode=="mudanca_estabelecimento" and code!="apprentice") or (mode!="emissao" and code=="adoption"):
+            raise ValueError("Informe o estabelecimento e o motivo corretamente.")
+        result=result_dict(repo._request("rpc/hp_psicologia_iniciar_v2",payload={"p_func":uid,"p_codigo":code,"p_paciente":city,"p_nome":name,"p_modalidade":mode,"p_estabelecimento":establishment,"p_anterior":previous}))
+        if result.get("modalidade")!=mode or result.get("codigo")!=code:raise RepositoryError("Modalidade divergente.")
+    elif action=="protocol_start":
         if payload["codigo"] not in scope: raise PermissionError("Especialidade não autorizada.")
         code=payload["codigo"];city=patient_id(payload["id_paciente"]);name=clean_text(payload["nome_paciente"],150)
+        if code=="apprentice":
+            raise ValueError("Atualize a página e informe o estabelecimento no protocolo de Jovem Aprendiz.")
         if code in REGISTRY_CODES:
             profile=verify_registry_identity(repo,code,city,name,uid)
             name=profile["nome_paciente"] or name
@@ -122,7 +146,7 @@ def protocol_action(payload, actor, repo=None):
     if not isinstance(result.get("questoes"),list) or len(result["questoes"])!=20:
         raise RepositoryError("Protocolo incompleto.")
     # No internal database metadata beyond the authenticated professional's own session.
-    public={k:result.get(k) for k in ("id","codigo","id_paciente","nome_paciente","questoes","respostas","laudo","atendimento","iniciado_em","finalizado_em")}
+    public={k:result.get(k) for k in ("id","codigo","id_paciente","nome_paciente","questoes","respostas","laudo","atendimento","iniciado_em","finalizado_em","modalidade","estabelecimento","estabelecimento_anterior")}
     if result["codigo"] in REGISTRY_CODES:
         profile=patient_profile(repo,result["codigo"],result["id_paciente"],uid)
         public["id_cadastro"]=profile["id_paciente"]
