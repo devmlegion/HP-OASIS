@@ -6,10 +6,10 @@ import re
 
 from rh_identity import synchronize,public_identity
 from rh_specializations import (assessment_policy, SPECIALIZATIONS, refresh_permissions, assessment_view, mutate, SPECIALIZATION_FIELDS, instructor_options)
-from supabase_repository import SupabaseRepository,RepositoryError
+from supabase_repository import CourseScheduleConflict, SupabaseRepository,RepositoryError
 from discord_documents import _plain_text,webhook_url,DeliveryError,DOCUMENT_COLOR,document_components,message_content
 from rh_course_delivery import deliver,publish,deliver_certificate
-from specialty_fonts import course_fonts
+from specialty_fonts import course_fonts,personal_course_fonts
 from training_documents import render_certificate
 
 TZ=ZoneInfo("America/Sao_Paulo")
@@ -83,7 +83,7 @@ def public_course(row,current=None,actor=None,instructor=False,can_instruct=True
             pode_publicar=can_act and request_pending and (separate or not row.get("certificado_emitido_em") or owner==uid),
             pode_publicar_certificado=bool(code in COURSES and can_act and owner==uid and certificate_pending),
             certificado_fonte=row.get("certificado_fonte"),
-            fontes=list(course_fonts(document_key(code),actor.get("signature_roles",[]))) if code in COURSES and can_act and owner==uid and state=="aprovado" else [])
+            fontes=list(personal_course_fonts(document_key(code),actor,row.get("certificado_fonte"))) if code in COURSES and can_act and owner==uid and state=="aprovado" else [])
     return result
 
 
@@ -408,6 +408,8 @@ def courses_action(payload,actor,repo=None,current=None):
     try:
         row=single(repo._request("rpc/hp_rh_solicitar_curso",payload={"p_discord_id":uid,"p_curso":code,
             "p_pretendido_em":requested.isoformat(),"p_chave":key}),uid)
+    except CourseScheduleConflict:
+        raise
     except RepositoryError:
         try:existing=course_availability(repo,uid,[code]).get(code)
         except RepositoryError:existing=None
@@ -519,7 +521,7 @@ def course_certificate(payload,actor,identity,repo):
         raise PermissionError("Certificado exclusivo do instrutor responsável por aluno aprovado.")
     key=document_key(code)
     font=payload.get("fonte")
-    if font not in course_fonts(key,actor.get("signature_roles",[])):
+    if font not in personal_course_fonts(key,actor,row.get("certificado_fonte")):
         raise PermissionError("Fonte não autorizada para este curso.")
     if row.get("certificado_fonte") and row["certificado_fonte"]!=font:
         raise ValueError("Use a fonte da emissão original.")

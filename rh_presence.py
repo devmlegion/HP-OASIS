@@ -34,15 +34,15 @@ def authorize(config,actor,repo=None):
 def presence_action(config,payload,actor,repo=None):
     uid,expires=identity(actor)
     action=payload.get("action")
-    if action=="notifications_list" and set(payload)<={"action","offset"}:
-        return consult(repo or SupabaseRepository(),actor,payload.get("offset",0))
+    if action=="notifications_list" and set(payload)<={"action","offset","kind","course"}:
+        return consult(repo or SupabaseRepository(),actor,payload.get("offset",0),kind=payload.get("kind","all"),course=payload.get("course",""))
     if action=="notifications_ack" and set(payload)=={"action","id"}:
         return acknowledge(repo or SupabaseRepository(),actor,payload["id"])
     if action=="heartbeat" and set(payload)<={"action","notifications","admissions"} and all(payload[k] is True for k in ("notifications","admissions") if k in payload):
         provided_repo=repo
         repo=repo or SupabaseRepository()
         result=True if (os.environ.get("VERCEL_ENV")=="preview" or os.environ.get("HP_HOMOLOGACAO")=="1") else repo._request("rpc/hp_rh_presenca_sinal",payload={"p_func":uid,
-            "p_sessao_expira":datetime.fromtimestamp(min(expires,int(time.time())+120),timezone.utc).isoformat()})
+            "p_sessao_expira":datetime.fromtimestamp(min(expires,int(time.time())+300),timezone.utc).isoformat()})
         if type(result) is not bool:raise RepositoryError("Não foi possível confirmar a presença.")
         response={"ok":result}
         if payload.get("notifications") is True:
@@ -63,6 +63,12 @@ def presence_action(config,payload,actor,repo=None):
                 progression_repo=provided_repo or SupabaseRepository(opener=lambda req,timeout:urlopen(req,timeout=min(timeout,4)))
                 response["progression_pending"]=consult_progression(progression_repo,actor)["pendentes"]
             except RepositoryError:pass
+            if actor.get("rh_direction") is True:
+                try:
+                    pending=repo._request("rpc/hp_atendimento_pendentes_v1",payload={"p_func":uid,"p_acao":"contar"})
+                    if isinstance(pending,dict) and type(pending.get("total")) is int:
+                        response["clinical_pending"]=pending["total"]
+                except RepositoryError:pass
         return response
     if action!="snapshot" or set(payload)!={"action","ticket"}:
         raise ValueError("Operação de presença inválida.")

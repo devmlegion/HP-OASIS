@@ -129,7 +129,7 @@ def movement_conference(repo,row):
 
 def movement_action(config,payload,actor,repo=None):
     fields={"movement_context":{"action","id_cidade","offset"},"movement_register":{"action","ticket","tipo","cargo_destino","data_admissao","observacao","chave"},
-        "movement_confirm":{"action","id"},"movement_publish":{"action","id"}}
+        "movement_confirm":{"action","id"},"movement_publish":{"action","id"},"movement_cmo_remove":{"action","id"}}
     action=payload.get("action")
     if not isinstance(action,str) or action not in fields or set(payload)-fields[action]:raise ValueError("Operação de RH inválida.")
     repo=repo or SupabaseRepository()
@@ -188,7 +188,7 @@ def movement_action(config,payload,actor,repo=None):
         old=rows[0]
         if old.get("retificada"):raise ValueError("Movimentação retificada em auditoria; o comunicado original foi preservado.")
         if old["funcionario_discord_id"]==uid or (old["cargo_anterior"] in DIRECTION and role not in DIRECTION):raise PermissionError("Conferência não autorizada.")
-        row=old if action=="movement_publish" else repo._request("rpc/hp_rh_conferir_movimentacao",payload={"p_movimentacao_id":mid,"p_responsavel":uid})
+        row=old if action in ("movement_publish","movement_cmo_remove") else repo._request("rpc/hp_rh_conferir_movimentacao",payload={"p_movimentacao_id":mid,"p_responsavel":uid})
         expected=old["funcionario_discord_id"]
     if isinstance(row,list):row=row[0] if len(row)==1 else None
     if not isinstance(row,dict) or row.get("funcionario_discord_id")!=expected:raise RepositoryError("Não foi possível confirmar a movimentação.")
@@ -198,12 +198,22 @@ def movement_action(config,payload,actor,repo=None):
             raise ValueError("Movimentação invalidada ou não localizada na auditoria.")
         if effective[0].get("retificada"):
             raise ValueError("Movimentação retificada em auditoria; o comunicado original foi preservado.")
+    if action=="movement_cmo_remove":
+        if row.get("tipo")!="exoneracao" or row.get("situacao_discord")!="conferido":raise PermissionError("Exoneração não conferida.")
+        from rh_cmo import remove_exonerated_card
+        return {"ok":True,"message":remove_exonerated_card(repo,row)}
     message="Movimentação registrada."
     if row.get("situacao_discord")=="pendente":message+=" Realize a alteração no Discord e confirme manualmente."
     elif action=="movement_confirm":message="Conferência manual registrada."
     elif action=="movement_publish":message=""
+    cmo_message=""
+    if row.get("tipo")=="exoneracao" and row.get("situacao_discord")=="conferido" and action in ("movement_confirm","movement_register"):
+        from rh_cmo import remove_exonerated_card
+        try:cmo_message=remove_exonerated_card(repo,row)
+        except RepositoryError:cmo_message="Remoção da identificação pendente. Tente novamente na movimentação."
     if row.get("tipo")=="alteracao_funcao":
         delivery="Alteração de função registrada no histórico, sem comunicado de promoção."
     else:
         row,delivery=deliver(repo,row,lambda r:movement_embed(r,movement_conference(repo,r)))
+    delivery=(delivery+" "+cmo_message).strip()
     return {"ok":True,"row":movement_public(row,actor,role),"message":(message+" "+delivery).strip()}

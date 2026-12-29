@@ -15,7 +15,7 @@ from supabase_repository import RepositoryError,CatalogConflict,SupabaseReposito
 from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details,send_training_failure
 from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES,BLOOD_TYPES
 from training_documents import COURSES,render_certificate,validate_fields as validate_training,gam_template_ready
-from specialty_fonts import signature_options as role_signature_options,course_fonts
+from specialty_fonts import signature_options as role_signature_options,course_fonts,personal_course_fonts
 from rh_identity import synchronize as rh_synchronize, public_identity as rh_public_identity
 from rh_absences import absence_action
 from rh_courses import courses_action
@@ -86,7 +86,7 @@ def validate_signature_access(values,actor):
             if value not in STYLES:raise ValueError("Escolha uma fonte válida para a assinatura.")
             if value not in allowed:raise PermissionError("Fonte de assinatura não autorizada para seu cargo.")
 
-def panel_script(source,access,signature_roles=(),rh_direction=False):
+def panel_script(source,access,signature_roles=(),rh_direction=False,discord_id=None):
     if access not in ("admin","pharmacy","instructor"):raise AuthError("Acesso não autorizado.",403)
     if access in ("pharmacy","instructor"):
         # Never send the restricted prices, catalog or document routines to FarmáciaHP.
@@ -100,7 +100,7 @@ def panel_script(source,access,signature_roles=(),rh_direction=False):
         if n!=1:raise ValueError("Estrutura do catálogo inválida.")
         source=source.split("// Financeiro HP: independent",1)[0]
     roles=list(signature_roles)
-    courses=[{"key":key,"title":title,"fonts":list(course_fonts(key,roles))} for key,title in COURSES.items() if {"trainingAero":"aero","trainingSoc":"soc","trainingGam":"soc"}[key] in roles and (key!="trainingGam" or gam_template_ready())]
+    courses=[{"key":key,"title":title,"fonts":list(personal_course_fonts(key,{"signature_roles":roles,"discord_id":discord_id}))} for key,title in COURSES.items() if {"trainingAero":"aero","trainingSoc":"soc","trainingGam":"soc"}[key] in roles and (key!="trainingGam" or gam_template_ready())]
     header="const HP_ACCESS_LEVEL = "+json.dumps(access)+";\nconst HP_SIGNATURE_ROLES = "+json.dumps(roles)+";\n"
     if access=="admin":
         header+="const HP_SIGNATURE_OPTIONS = "+json.dumps(signature_options({"access":access,"signature_roles":roles}),ensure_ascii=False)+";\n"
@@ -144,11 +144,13 @@ class handler(BaseHTTPRequestHandler):
         pending=getattr(self,"_renewed_session_cookie",None)
         return pending.split(";",1)[0] if pending else self.headers.get("Cookie","")
     def current(self,config,recheck=True):
-        return session(config,self.session_header(),recheck=recheck,
-                       renew=lambda value:setattr(self,"_renewed_session_cookie",value))
+        from rh_identity import check_functional_access
+        return check_functional_access(session(config,self.session_header(),recheck=recheck,
+                       renew=lambda value:setattr(self,"_renewed_session_cookie",value)))
     def current_rh(self,config):
-        return session(config,self.session_header(),include_member=True,
-                       renew=lambda value:setattr(self,"_renewed_session_cookie",value))
+        from rh_identity import check_functional_access
+        return check_functional_access(session(config,self.session_header(),include_member=True,
+                       renew=lambda value:setattr(self,"_renewed_session_cookie",value)))
     def do_GET(self):
         route,params=self.route()
         try:
@@ -158,8 +160,9 @@ class handler(BaseHTTPRequestHandler):
                 if read_cookie(header,SESSION_COOKIE):
                     try:
                         # Validate the encrypted session and current Discord roles on re-entry.
-                        session(config,header,force_recheck=True,
-                            renew=lambda value:setattr(self,"_renewed_session_cookie",value))
+                        from rh_identity import check_functional_access
+                        check_functional_access(session(config,header,force_recheck=True,
+                            renew=lambda value:setattr(self,"_renewed_session_cookie",value)))
                     except AuthError as e:
                         if e.status!=401:raise
                         # Expired/invalid local session: start a new OAuth round-trip.
@@ -181,14 +184,14 @@ class handler(BaseHTTPRequestHandler):
                     if not record:
                         if route=="script":return self.json(403,{"message":"Assine o regulamento oficial."})
                         return self.reply(200,rh_cmo.gate(self.current_rh(config),repo),"text/html; charset=utf-8")
-                    if route=="panel" and not record.get("publicado_em") and not record.get("entrega_incerta"):
-                        try:rh_cmo.delivery(repo,actor,record)
+                    if route=="panel":
+                        try:rh_cmo.ensure_card(repo,actor,record)
                         except RepositoryError:pass
                 filenames={"panel":("index.html","text/html; charset=utf-8"),"script":("script.js","text/javascript; charset=utf-8"),"style":("style.css","text/css; charset=utf-8")}
                 filename,ctype=filenames[route]
                 source=(ROOT/filename).read_text(encoding="utf-8")
                 if route=="panel":source=panel_html(source,actor["access"])
-                if route=="script":source=panel_script(source,actor["access"],actor["signature_roles"],actor.get("rh_direction",False))
+                if route=="script":source=panel_script(source,actor["access"],actor["signature_roles"],actor.get("rh_direction",False),actor["discord_id"])
                 return self.reply(200,source,ctype)
             if route=="session":
                 return self.json(200,self.current(config))
@@ -270,7 +273,7 @@ class handler(BaseHTTPRequestHandler):
                     return self.json(200,{**staff_board(payload,actor),"presence_grant":presence_grant(config,actor)})
                 if payload=={"action":"presence_authorize"}:
                     return self.json(200,presence_authorize(config,actor))
-                if payload.get("action") in ("movement_context","movement_register","movement_confirm","movement_publish"):
+                if payload.get("action") in ("movement_context","movement_register","movement_confirm","movement_publish","movement_cmo_remove"):
                     return self.json(200,movement_action(config,payload,actor))
                 raise ValueError("Operação de RH inválida.")
             if route=="repasse":

@@ -222,7 +222,8 @@ def callback(config,params,cookie_header,opener=urlopen,now=None):
     if refresh_token:data.update(refresh_token=refresh_token,access_expires=access_expires)
     cache_member(data,actor)
     # Use the same verified membership response; no extra Discord request at login.
-    from rh_identity import synchronize_login
+    from rh_identity import synchronize_login,check_functional_access
+    check_functional_access(actor,sync_exonerated=True)
     synchronize_login(actor)
     return session_cookie(config,data,checked_at),cookie(STATE_COOKIE,"",0)
 

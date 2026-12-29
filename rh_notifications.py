@@ -41,12 +41,18 @@ def identifier(value):
     except ValueError:raise ValueError("Notificação inválida.") from None
 
 
-def consult(repo,actor,offset=0,limit=20):
+def consult(repo,actor,offset=0,limit=20,kind="all",course=""):
     if type(offset) is not int or not 0<=offset<=1000000 or type(limit) is not int or not 1<=limit<=50:
         raise ValueError("Página inválida.")
+    if kind not in ("all","action","info") or course not in ("","aeromedico","socorrista","gam",*SPECIALIZATIONS):
+        raise ValueError("Filtro invalido.")
     permission=scope(actor,repo)
-    data=repo._request("rpc/hp_rh_notificacoes_cursos_consultar_v2",payload={
-        **permission,"p_offset":offset,"p_limite":limit})
+    params={**permission,"p_offset":offset,"p_limite":limit}
+    rpc="rpc/hp_rh_notificacoes_cursos_consultar_v2"
+    if kind!="all" or course:
+        rpc="rpc/hp_rh_notificacoes_cursos_filtrar_v1"
+        params.update(p_tipo=kind,p_curso=course)
+    data=repo._request(rpc,payload=params)
     def invalid():raise RepositoryError("Não foi possível consultar as notificações.")
     if not isinstance(data,dict) or any(type(data.get(k)) is not int or data[k]<0 for k in COUNTS):invalid()
     if sum(data[k] for k in DESTINATIONS)!=data["total"] or data["pendentes_acao"]>data["total"]:invalid()
@@ -59,6 +65,9 @@ def consult(repo,actor,offset=0,limit=20):
         if (not isinstance(r,dict) or r.get("tipo") not in KINDS or r.get("destino") not in DESTINATIONS
                 or type(r.get("exige_acao")) is not bool
                 or any(not isinstance(r.get(k),str) for k in ("id","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","registrado_em"))):invalid()
+        if course and r["curso_codigo"]!=course:invalid()
+        if kind=="action" and not r["exige_acao"]:invalid()
+        if kind=="info" and r["exige_acao"]:invalid()
         if r["destino"]=="instrutor" and r["curso_codigo"] not in permission["p_cursos"]:invalid()
         if r["destino"]=="direcao" and not permission["p_direcao"]:invalid()
         try:

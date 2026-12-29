@@ -10,7 +10,7 @@ TEMPLATE=ROOT/"templates"/"identificacaoCMO.pdf"
 FONTS={"Allura":"allura/Allura-Regular.ttf","Alex Brush":"alexbrush/AlexBrush-Regular.ttf",
        "Great Vibes":"greatvibes/GreatVibes-Regular.ttf","Italianno":"italianno/Italianno-Regular.ttf",
        "Parisienne":"parisienne/Parisienne-Regular.ttf","Sacramento":"sacramento/Sacramento-Regular.ttf"}
-EXCLUSIVE={"Diretor","Diretora","WindSong","Oooh Baby"}
+EXCLUSIVE={"Diretor","Diretora","WindSong","Oooh Baby","Mrs Saint Delafield","Allison"}
 
 def font_file(name):
     if name in FONTS:return ROOT/"fonts"/"cmo"/FONTS[name]

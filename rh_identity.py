@@ -139,3 +139,27 @@ def synchronize_login(actor):
         print("RH: sincronizacao inicial indisponivel", flush=True)
         return False
     return True
+
+
+def check_functional_access(actor,repo=None,*,sync_exonerated=False):
+    from discord_auth import AuthError
+    uid=actor.get("discord_id")
+    if not isinstance(uid,str) or not re.fullmatch(r"[0-9]{17,20}",uid):
+        raise AuthError("Identidade funcional invalida.",403)
+    try:
+        rows=(repo or SupabaseRepository())._request("rh_funcionarios",{
+            "discord_id":"eq."+uid,"select":"discord_id,situacao","limit":2})
+    except RepositoryError:
+        raise AuthError("Autenticacao temporariamente indisponivel.",503) from None
+    if not isinstance(rows,list) or len(rows)>1 or any(not isinstance(r,dict) or r.get("discord_id")!=uid for r in rows):
+        raise AuthError("Cadastro funcional indisponivel.",503)
+    if rows and rows[0].get("situacao") not in ("ativo","ausente","suspenso","exonerado"):
+        raise AuthError("Cadastro funcional indisponivel.",503)
+    if rows and rows[0].get("situacao")=="exonerado":
+        # OAuth callback only: update identity and current Discord role so RH
+        # can process a readmission. The RPC preserves functional status;
+        # the blocked attempt never receives a session, even if sync succeeds.
+        if sync_exonerated:
+            synchronize_login(actor)
+        raise AuthError("Acesso restrito aos cargos autorizados do Hospital do Sul.",403)
+    return actor

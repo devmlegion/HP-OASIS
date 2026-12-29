@@ -2005,3 +2005,18 @@ body::before { opacity: .025; }
 .hp-clinical-recovery-alert p { margin:5px 0 0; font-size:13px; line-height:1.4; }
 .hp-document-control [data-clinical-establishment] { font-size:12px; color:var(--muted); margin:10px 0; overflow-wrap:anywhere; }
 .hp-document-control [data-clinical-establishment][hidden] { display:none; }
+
+/* Próxima atualização — componentes responsivos. */
+.hp-progression-card summary{cursor:pointer;list-style:none;display:block;position:relative;padding-right:24px}
+.hp-progression-card summary::after{content:"›";position:absolute;right:4px;top:4px;font-size:1.4rem}
+.hp-progression-card[open] summary::after{transform:rotate(90deg)}
+.hp-progression-checks{list-style:none;padding:0}.hp-progression-checks li{padding:4px 0;display:flex;gap:8px;align-items:baseline}.hp-progression-checks li::before{content:"○";color:var(--muted,#8ba2b5)}
+.hp-course-timeline{padding:10px 0;margin:8px 0;list-style:none;display:grid;gap:0}
+.hp-course-timeline li{display:flex;gap:12px;align-items:flex-start;position:relative;padding:7px 0;min-width:0}
+.hp-course-timeline li:not(:last-child)::before{content:"";position:absolute;left:10px;top:28px;bottom:-8px;border-left:1px solid currentColor;opacity:.22}
+.hp-step-dot{flex:none;width:22px;height:22px;display:grid;place-items:center;border:1px solid currentColor;border-radius:50%;font-weight:700}
+.hp-course-timeline small{display:block;font-size:.78rem;opacity:.85}.hp-step-done{color:#2caa76}.hp-step-current{color:#d39831}.hp-step-failed{color:#d75959}.hp-step-locked{opacity:.65}
+
+.hp-notice-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.hp-notice-filters label{min-width:0;display:grid;gap:4px;font-size:.8rem}.hp-notice-filters select{width:100%;min-width:0}.hp-notice-action{border-left:3px solid #db9d30}.hp-notice-info{border-left:3px solid #4598c9}.hp-notice-row p{margin:4px 0}.hp-notice-row .finance-actions{margin-top:8px}
+
+.hp-course-timeline progress{display:block;width:min(220px,100%);height:6px;margin-top:5px;accent-color:currentColor}

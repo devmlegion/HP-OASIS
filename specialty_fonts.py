@@ -50,3 +50,19 @@ def course_fonts(course,roles):
         raise PermissionError("Acesso restrito ao instrutor deste curso.")
     # Each certificate uses its own three fonts.
     return ROLE_FONTS[role]
+
+
+# Vinculos permanentes pelo Discord, nunca pelo nome ou pelo ID reutilizavel da cidade.
+EXCLUSIVE_SIGNATURES={
+    "387730677656846364":("WindSong","aero"),
+    "1102231796919316511":("Oooh Baby","soc"),
+    "791253232269262888":("Mrs Saint Delafield","aero"),
+    "1250863760394948659":("Allison","soc"),
+}
+def personal_course_fonts(course, actor, original=None):
+    allowed=course_fonts(course,actor.get("signature_roles",[]))
+    # Uma emissao anterior sempre conserva a fonte original, inclusive ao baixar.
+    if original in allowed:return (original,)
+    linked=EXCLUSIVE_SIGNATURES.get(actor.get("discord_id"))
+    if linked and linked[0] in allowed:return (linked[0],)
+    return allowed

@@ -9,9 +9,13 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from datetime import date
 from uuid import UUID
+import re
 
 class RepositoryError(Exception):
     pass
+
+class CourseScheduleConflict(RepositoryError):
+    """A known scheduling refusal; the request was not accepted."""
 
 class CatalogConflict(RepositoryError):
     """A known SQL rejection, not an uncertain network outcome."""
@@ -42,6 +46,19 @@ class SupabaseRepository:
         try:
             with self.opener(req,timeout=15) as response:return json.loads(response.read())
         except HTTPError as exc:
+            if resource in ("rpc/hp_rh_solicitar_curso","rpc/hp_rh_analisar_curso","rpc/hp_rh_responder_curso") and exc.code==400:
+                try:
+                    detail=json.loads(exc.read(8192))
+                    msg=detail.get("message","")
+                    if detail.get("code")=="P0001" and re.fullmatch(r"(?:Instrutor com curso neste intervalo|Horário indisponível para o curso)\. Próximo horário disponível: \d{2}/\d{2}/\d{4} \d{2}:\d{2} \(Brasília\)\.",msg):
+                        raise CourseScheduleConflict(msg) from None
+                except (ValueError,OSError,AttributeError):pass
+            if resource=="rpc/hp_atendimento_pendentes_v1" and exc.code==400:
+                try:
+                    detail=json.loads(exc.read(8192))
+                    if detail.get("code")=="P0001" and detail.get("message") in ("Atendimento protegido ou nao autorizado","Atendimento retomado recentemente","Informe o motivo"):
+                        raise RepositoryError(detail["message"]) from None
+                except (ValueError,OSError,AttributeError):pass
             if resource in ("rpc/hp_repasse_venda_configurada","rpc/hp_repasse_venda","rpc/hp_admin_alterar_financeiro") and exc.code==400:
                 try:
                     detail=json.loads(exc.read(8192))

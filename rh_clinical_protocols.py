@@ -1,4 +1,5 @@
 """Immutable in-game clinical consultations; authorization is checked again by SQL."""
+import os
 from rh_document_controls import identity_for, active, identifier, patient_id, city_id
 from supabase_repository import SupabaseRepository, RepositoryError
 
@@ -48,6 +49,9 @@ def verify_registry_identity(repo,code,city,name,uid):
 
 def protocol_action(payload, actor, repo=None):
     schemas={
+        "protocol_activity":{"action","id"},
+        "protocol_pending_list":{"action"},
+        "protocol_pending_decide":{"action","id","decision","reason"},
         "protocol_start":{"action","codigo","id_paciente","nome_paciente"},
         "protocol_patient":{"action","codigo","id_paciente"},
         "psychology_status":{"action","codigo","id_paciente"},
@@ -65,6 +69,19 @@ def protocol_action(payload, actor, repo=None):
     scope=protocol_scope(identity)
     if not scope: raise PermissionError("Atendimento exclusivo da especialidade ou Direção.")
     uid=actor["discord_id"]
+    preview=os.environ.get("VERCEL_ENV")=="preview" or os.environ.get("HP_HOMOLOGACAO")=="1"
+    if action=="protocol_activity":
+        if preview:return {"ok":True}
+        return {"ok":repo._request("rpc/hp_atendimento_atividade_registrar_v1",payload={"p_func":uid,"p_id":identifier(payload["id"])}) is True}
+    if action in ("protocol_pending_list","protocol_pending_decide"):
+        if identity["cargo"] not in DIRECTION:raise PermissionError("Exclusivo da Direção.")
+        params={"p_func":uid,"p_acao":"listar"}
+        if action=="protocol_pending_decide":
+            if preview:raise PermissionError("Alteração de atendimentos pendentes bloqueada na homologação.")
+            decision=payload["decision"]
+            if decision not in ("manter","excluir"):raise ValueError("Decisão inválida.")
+            params.update(p_acao=decision,p_id=identifier(payload["id"]),p_motivo=clean_text(payload["reason"],500) if decision=="excluir" else None)
+        return result_dict(repo._request("rpc/hp_atendimento_pendentes_v1",payload=params))
     if action.startswith("protocol_manage"):
         if identity["cargo"] not in DIRECTION or not identity.get("permissoes",{}).get("gerenciar_provas"):
             raise PermissionError("Gerenciamento exclusivo da Direção.")
@@ -145,6 +162,9 @@ def protocol_action(payload, actor, repo=None):
     identifier(result.get("id"))
     if not isinstance(result.get("questoes"),list) or len(result["questoes"])!=20:
         raise RepositoryError("Protocolo incompleto.")
+    if action in ("protocol_start","psychology_start") and not result.get("finalizado_em") and not preview:
+        if repo._request("rpc/hp_atendimento_atividade_registrar_v1",payload={"p_func":uid,"p_id":result["id"]}) is not True:
+            raise RepositoryError("Atendimento indisponível. Atualize e tente novamente.")
     # No internal database metadata beyond the authenticated professional's own session.
     public={k:result.get(k) for k in ("id","codigo","id_paciente","nome_paciente","questoes","respostas","laudo","atendimento","iniciado_em","finalizado_em","modalidade","estabelecimento","estabelecimento_anterior")}
     if result["codigo"] in REGISTRY_CODES:
