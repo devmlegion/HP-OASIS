@@ -11,6 +11,7 @@ from discord_documents import _plain_text,webhook_url,DeliveryError,DOCUMENT_COL
 from rh_course_delivery import deliver,publish,deliver_certificate
 from specialty_fonts import course_fonts,personal_course_fonts
 from training_documents import render_certificate
+from rh_course_finalization import finalized,finish
 
 TZ=ZoneInfo("America/Sao_Paulo")
 COURSES={"aeromedico":("Formação de Aeromédico","AEROMEDICO"),"socorrista":("Formação de Socorrista","SOCORRISTA"),"gam":("Formação no GAM","GAM")}
@@ -153,6 +154,11 @@ def course_history(repo,row):
         data=event["dados_novos"]
         action=event["tipo_movimentacao"]
         uid=row["funcionario_discord_id"] if action in ("curso_cancelado","curso_reagendamento_aceito","curso_reagendamento_recusado") else row.get("instrutor_discord_id")
+        if action=="curso_cancelado" and data.get("cancelamento_exoneracao_id"):
+            movements=repo._request("rh_movimentacoes_efetivas",{"id":"eq."+identifier(data["cancelamento_exoneracao_id"]),
+                "funcionario_discord_id":"eq."+row["funcionario_discord_id"],"tipo":"eq.exoneracao",
+                "select":"responsavel_discord_id","limit":1})
+            uid=movements[0]["responsavel_discord_id"] if isinstance(movements,list) and len(movements)==1 else None
         if row["curso_codigo"] in SPECIALIZATIONS and action in ("curso_aprovado","curso_reprovado"):
             from rh_specializations import evaluation
             assessment=evaluation(repo,row["id"],row["curso_codigo"])
@@ -301,6 +307,21 @@ def course_options(repo,uid,available):
             "certificado_emitido":bool(row and (row.get("certificado_situacao")=="emitido" or row.get("certificado_emitido_em")))})
     return result
 
+def workflow_view(repo,row,result):
+    if row["curso_codigo"] in COURSES and row.get("situacao")=="aprovado" and not result.get("regularizada"):
+        issued=bool(row.get("certificado_emitido_em"))
+        published=issued and bool(row.get("discord_certificado_publicado_em") if row.get("discord_canal_separado") else row.get("discord_publicado_em"))
+        closed=finalized(repo,row) if published else False
+        issuer=result.get("pode_emitir") is True
+        result.update(certificacao_finalizada=closed,certificado_publicado=published,
+            pode_baixar_certificado=issuer and published and not closed,
+            pode_finalizar_certificacao=issuer and published and not closed)
+        if issuer:
+            result["pode_publicar"]=False
+            result["pode_publicar_certificado"]=issued and not published and not bool(row.get("discord_certificado_entrega_incerta") if row.get("discord_canal_separado") else row.get("discord_entrega_incerta"))
+            result["pode_emitir"]=not issued
+    return result
+
 def course_view(row,current,actor,identity,repo,instructor=False,can_instruct=True):
     result=public_course(row,current,actor,instructor,can_instruct)
     if row["curso_codigo"] in SPECIALIZATIONS:
@@ -314,16 +335,20 @@ def course_view(row,current,actor,identity,repo,instructor=False,can_instruct=Tr
         from rh_specialization_certificates import view as certificate_view
         if not result.get("regularizada"):
             result["certificacao_especializacao"]=certificate_view(repo,row,actor,identity,result["avaliacao"])
+            c=result["certificacao_especializacao"]
+            if c.get("emissor") or c.get("finalizado"):
+                result["pode_publicar"]=False
         # The operational issuer remains unavailable for specialties.
         result["pode_emitir"]=False
         result["pode_publicar_certificado"]=False
-    return result
+    return workflow_view(repo,row,result)
 
 def courses_action(payload,actor,repo=None,current=None):
     allowed={**SPECIALIZATION_FIELDS,"course_list":{"action","offset","id"},"course_request":{"action","curso","pretendido","chave"},
         "course_response":{"action","id","acao"},
         "course_publish":{"action","id","destino"},
         "course_certificate":{"action","id","fonte"},
+        "course_certificate_download":{"action","id"},"course_certificate_finish":{"action","id"},
         "course_instructor_list":{"action","offset","curso","id","grupo"},
         "course_analyze":{"action","id","acao","novo_horario","observacao"},
         "course_complete":{"action","id","resultado","observacao"}}
@@ -332,11 +357,11 @@ def courses_action(payload,actor,repo=None,current=None):
         raise ValueError("Operação de curso inválida.")
     repo=repo or SupabaseRepository()
     identity=public_identity(synchronize(actor,repo),actor)
-    if not action.startswith(("specialization_exam_","specialization_habilitation_")) and action not in ("course_certificate","course_complete") and not (action=="course_instructor_list" and payload.get("grupo","formacao")=="formacao"):
+    if not action.startswith(("specialization_exam_","specialization_habilitation_")) and action not in ("course_certificate","course_certificate_download","course_certificate_finish","course_complete") and not (action=="course_instructor_list" and payload.get("grupo","formacao")=="formacao"):
         identity=refresh_permissions(identity,repo,actor)
     current=current or datetime.now(TZ)
     if action.startswith("specialization_"):return mutate(payload,actor,identity,repo,current)
-    if action=="course_certificate":
+    if action in ("course_certificate","course_certificate_download","course_certificate_finish"):
         return course_certificate(payload,actor,identity,repo)
     if action=="course_publish":
         sid=identifier(payload.get("id"))
@@ -351,12 +376,16 @@ def courses_action(payload,actor,repo=None,current=None):
             instructor=bool(perms.get("acompanhar_cursos") or (any(c["codigo"]==row["curso_codigo"] for c in perms["especializacoes_gestao"]) and row.get("instrutor_discord_id") in (None,actor["discord_id"])))
             if payload.get("destino")=="certificado":raise PermissionError("Timbrado da especialização ainda não aprovado.")
         destination=payload.get("destino","solicitacao")
+        if destination=="certificado" and not row.get("discord_canal_separado"):
+            destination="solicitacao"
         if destination not in ("solicitacao","certificado"):
             raise ValueError("Destino de publicação inválido.")
         separate=bool(row.get("discord_canal_separado"))
         responsible=instructor and row.get("instrutor_discord_id")==actor["discord_id"]
         if not (own or instructor) or (not separate and row.get("certificado_emitido_em") and not responsible) or (destination=="certificado" and (not responsible or not row.get("certificado_emitido_em"))):
             raise PermissionError("Publicação não autorizada.")
+        if responsible and row.get("certificado_emitido_em") and (destination=="certificado" or not separate) and finalized(repo,row):
+            raise PermissionError("Curso finalizado. Solicite segunda via.")
         row,message=notify(repo,row,actor,certificate=destination=="certificado")
         return {"ok":True,"message":message,"row":public_course(row,current)}
     if action in ("course_instructor_list","course_analyze","course_complete"):
@@ -469,7 +498,7 @@ def instructor_action(payload,actor,identity,repo,current):
         if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection or (payload.get("id") is not None and r.get("id")!=identifier(payload["id"])) for r in rows):
             raise RepositoryError("Não foi possível confirmar as solicitações do curso.")
         return {"identity":identity,"cursos":[{"codigo":c,"nome":COURSES[c][0]} for c in visible],
-            "hoje":current.astimezone(TZ).date().isoformat(),"rows":[public_course(r,current,actor,True,can_instruct=r["curso_codigo"] in authorized) for r in rows[:PAGE]],
+            "hoje":current.astimezone(TZ).date().isoformat(),"rows":[workflow_view(repo,r,public_course(r,current,actor,True,can_instruct=r["curso_codigo"] in authorized)) for r in rows[:PAGE]],
             "next_offset":offset+PAGE if len(rows)>PAGE else None}
     sid=identifier(payload.get("id"));require_effective(repo,sid)
     # Recheck the target on the server before calling the transactional RPC. The
@@ -517,10 +546,23 @@ def course_certificate(payload,actor,identity,repo):
     rows=repo._request("rh_solicitacoes_cursos",{"id":"eq."+sid,"curso_codigo":"in.("+",".join(authorized)+")","select":SELECT,"limit":1})
     if not isinstance(rows,list) or len(rows)!=1:raise PermissionError("Certificado não autorizado.")
     row=rows[0];code=row.get("curso_codigo")
-    if row.get("id")!=sid or code not in authorized or row.get("situacao")!="aprovado" or row.get("instrutor_discord_id")!=uid:
+    if row.get("id")!=sid or code not in authorized or row.get("situacao")!="aprovado" or row.get("instrutor_discord_id")!=uid or row.get("funcionario_discord_id")==uid:
         raise PermissionError("Certificado exclusivo do instrutor responsável por aluno aprovado.")
+    kind=payload["action"]
+    published=bool(row.get("certificado_emitido_em") and (row.get("discord_certificado_publicado_em") if row.get("discord_canal_separado") else row.get("discord_publicado_em")))
+    if kind=="course_certificate_finish":
+        if not published:raise ValueError("Publique o certificado antes de finalizar.")
+        return finish(repo,row,actor)
+    if row.get("certificado_emitido_em") and finalized(repo,row):
+        raise PermissionError("Curso finalizado. Solicite segunda via.")
     key=document_key(code)
-    font=payload.get("fonte")
+    if kind=="course_certificate_download":
+        if not published:raise PermissionError("Publique o certificado antes de baixar.")
+        font=row.get("certificado_fonte")
+    else:
+        if row.get("certificado_emitido_em"):
+            raise ValueError("Certificado já emitido. Continue a publicação.")
+        font=payload.get("fonte")
     if font not in personal_course_fonts(key,actor,row.get("certificado_fonte")):
         raise PermissionError("Fonte não autorizada para este curso.")
     if row.get("certificado_fonte") and row["certificado_fonte"]!=font:
@@ -528,8 +570,9 @@ def course_certificate(payload,actor,identity,repo):
     pdf=render_certificate(key,certificate_values(row,font),actor)
     # Only mark issuance after the existing renderer returned a valid PDF.
     if not isinstance(pdf,bytes) or not pdf.startswith(b"%PDF-"):raise ValueError("Certificado não gerado.")
+    if kind=="course_certificate_download":return pdf
     saved=repo._request("rpc/hp_rh_curso_certificado",payload={"p_id":sid,"p_instrutor":uid,"p_cursos":authorized,"p_fonte":font})
     confirmed=single(saved,row["funcionario_discord_id"])
     if confirmed.get("id")!=sid or not confirmed.get("certificado_emitido_em") or confirmed.get("certificado_fonte")!=font:
         raise RepositoryError("Não foi possível confirmar a emissão.")
-    return pdf
+    return {"ok":True,"message":"Certificado emitido."}

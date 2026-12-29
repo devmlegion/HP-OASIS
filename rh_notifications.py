@@ -82,6 +82,12 @@ def consult(repo,actor,offset=0,limit=20,kind="all",course=""):
         safe.append({k:r.get(k) for k in ("id","solicitacao_id","formacao_id","tipo","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","horario_em","registrado_em","destino","exige_acao")})
         if r["tipo"]=="curso_reagendamento_aceito" and isinstance(r.get("instrutor_nome"),str) and r["instrutor_nome"].strip():
             safe[-1]["instrutor_nome"]=r["instrutor_nome"]
+    cancelled=[n["id"] for n in safe if n["tipo"]=="curso_cancelado"]
+    if cancelled:
+        tagged=repo._request("rpc/hp_rh_notificacoes_exoneracao_v1",payload={"p_ids":cancelled})
+        if not isinstance(tagged,list) or any(i not in cancelled for i in tagged):invalid()
+        for n in safe:
+            if n["id"] in tagged:n["cancelamento_exoneracao"]=True
     return {**{k:data[k] for k in COUNTS},"notificacoes":safe,
             "mais":data["mais"],"proximo_offset":data["proximo_offset"]}
 

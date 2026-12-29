@@ -194,7 +194,7 @@ def assessment_view(repo,row,identity,actor,current):
     result={"fluxo_versao":a.get("fluxo_versao"),"teorica_concluida":theory,"estagio_solicitado":asked,
             "supervisor_designado":assigned,"supervisor_responsavel":bool(supervisor),"estagio_aceito":accepted,"laudo_enviado":report,
             "consultas_realizadas":count,"decisao_direcao":a.get("decisao_direcao"),"decidido_em":a.get("decidido_em"),
-            "pode_guia":bool(student and v2 and pdf_ready(guide_path(code))),
+            "pode_guia":bool(student and v2 and row["situacao"]!="cancelado" and pdf_ready(guide_path(code))),
             "pode_teorica":bool(student and live and not theory),
             "pode_solicitar_estagio":bool(student and live and theory and not asked),
             "pode_designar":bool(direction and not own and live and asked and not assigned),
@@ -214,7 +214,7 @@ SPECIALIZATION_FIELDS={name:{"action","id",*fields} for name,fields in {
     "specialization_stage_accept":(), "specialization_stage_consult":("chave",),
     "specialization_stage_report":("resultado","laudo"), "specialization_decide":("decisao","parecer"),
     "specialization_laudos":(), "specialization_certificate_generate":("fonte",),
-    "specialization_certificate_download":(), "specialization_certificate_publish":()}.items()}
+    "specialization_certificate_download":(), "specialization_certificate_publish":(), "specialization_certificate_finish":()}.items()}
 
 REPORT_FIELDS=("solicitacao_id","curso_codigo","funcionario_nome","funcionario_id_cidade","acertos_teoricos",
     "consultas_realizadas","resultado_pratico","resultado_calculado","supervisor_nome","laudo_supervisor",

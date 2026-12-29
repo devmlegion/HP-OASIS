@@ -262,6 +262,12 @@ def ensure_card(repo,actor,original):
         return deliver_readmission(repo,actor,card)
     return original
 
+def removal_status(repo,mid,history=False):
+    state=repo._request("rpc/hp_rh_cmo_remocao_estado_v1",payload={"p_id":mid,"p_historico":history})
+    if state not in ("pendente","removido","nao_publicado","indisponivel"):
+        raise RepositoryError("Estado de remoção da identificação não confirmado.")
+    return state
+
 def remove_exonerated_card(repo, movement, opener=urlopen):
     if movement.get("tipo")!="exoneracao" or movement.get("situacao_discord")!="conferido" or movement.get("retificada"):
         return ""
@@ -271,4 +277,12 @@ def remove_exonerated_card(repo, movement, opener=urlopen):
         return "Identificação funcional preservada: exoneração não confirmada no cadastro."
     try:ex=str(UUID(str(movement["id"])))
     except (ValueError,TypeError,KeyError):raise RepositoryError("Exoneração divergente.") from None
-    return remove_cycle_message(repo,uid,ex,opener)
+    before=removal_status(repo,ex)
+    if before=="removido":return "Documento de Informação Médica já removido. Contrato preservado."
+    if before=="nao_publicado":return "Identificação não publicada. Contrato preservado."
+    if before=="indisponivel":return "Exoneração antiga ou indisponível."
+    message=remove_cycle_message(repo,uid,ex,opener)
+    after=removal_status(repo,ex)
+    if after=="removido":return "Documento de Informação Médica REMOVIDO. Contrato preservado."
+    if after=="nao_publicado":return "Identificação não publicada. Contrato preservado."
+    return message

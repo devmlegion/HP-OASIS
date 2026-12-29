@@ -115,6 +115,7 @@ const HP_NOTICE_TITLES={
 };
 
 function rhNoticeAuthorRole(n){
+  if(n.cancelamento_exoneracao===true)return "RH";
   if(n.formacao_id)return "Responsável";
   if(["curso_solicitado","curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado","especializacao_estagio_solicitado"].includes(n.tipo))return "Aluno";
   if(n.tipo==="especializacao_supervisor_designado")return "Direção";
@@ -123,6 +124,7 @@ function rhNoticeAuthorRole(n){
   return "Instrutor";
 }
 function rhNoticeTitle(n, fallback="Notificação"){
+  if(n?.cancelamento_exoneracao===true)return "Curso cancelado por exoneração";
   if(n?.tipo==="curso_aprovado"&&n.destino==="direcao"&&n.exige_acao===true)
     return "Certificado pendente de emissão";
   return HP_NOTICE_TITLES[n?.tipo]||fallback;
@@ -1802,7 +1804,7 @@ async function rhLoadPermissions(){
     if(!r.especializacao)return "";
     const a=r.avaliacao||{},id=esc(r.id);
     if(a.fluxo_versao!==2)return "";
-    const button=(kind,label)=>`<button class="finance-button ${kind==="certificate_publish"?"primary":""}" type="button" data-rhc-action="spec-${kind}" data-id="${id}" data-course="${esc(r.curso_codigo)}">${label}</button>`;
+    const button=(kind,label)=>`<button class="finance-button ${["certificate_publish","certificate_finish"].includes(kind)?"primary":""}" type="button" data-rhc-action="spec-${kind}" data-id="${id}" data-course="${esc(r.curso_codigo)}">${label}</button>`;
     const form=(kind,fields,label)=>`<form data-rhc-specialization="${kind}" data-id="${id}" data-course="${esc(r.curso_codigo)}">${fields}<button type="submit" class="finance-button primary">${label}</button></form>`;
     const report=(name,label)=>`<label>${label}<textarea name="${name}" maxlength="2000" rows="4" required></textarea></label>`;
     return `<div class="rh-course-decision"><h3 class="rh-section-title">Especialização médica</h3>
@@ -1827,10 +1829,12 @@ async function rhLoadPermissions(){
     const c=r.certificacao_especializacao||{};
     if(!c.modelo_pronto)return '<p class="finance-muted">Certificação em preparação · Emissão indisponível.</p>';
     if(c.sem_permissao)return '<p class="finance-muted">Emissão exclusiva da Direção responsável.</p>';
+    if(c.finalizado)return `<h3 class="rh-section-title">Certificado da especialização</h3><p class="finance-green">✓ Curso finalizado</p>`;
     return `<h3 class="rh-section-title">Certificado da especialização</h3>
       ${c.pode_emitir?form("certificate_generate",`<p>Especialista Orientador: <b>${esc(c.supervisor_nome||"—")}</b></p><label>Fonte da assinatura do orientador<select name="fonte" required><option value="">Selecione</option>${c.fontes.map(f=>`<option value="${esc(f)}">${esc(signatureDisplayName(f))}</option>`).join("")}</select></label>`,"📄 Gerar certificado"):""}
-      <div class="finance-actions">${c.pode_baixar?button("certificate_download","Baixar certificado"):""}${c.pode_publicar?button("certificate_publish","Enviar certificado ao Discord"):""}</div>
-      ${c.publicado?'<p class="finance-green">Certificado publicado no Discord.</p>':c.entrega_incerta?'<p class="finance-gold">Entrega aguardando conferência do RH.</p>':!c.pode_baixar&&!c.pode_emitir?'<p class="finance-muted">Aguardando emissão pela Direção responsável.</p>':""}`;
+      ${c.emitido&&!c.publicado?'<p class="finance-green">Certificado emitido</p>':""}
+      <div class="rh-cert-step">${c.pode_baixar?button("certificate_download","Baixar Certificado"):""}${c.pode_publicar?button("certificate_publish","Enviar para Discord"):""}${c.pode_finalizar?button("certificate_finish","Finalizar Curso"):""}</div>
+      ${c.publicado?'<p class="finance-green">Certificado publicado no Discord.</p>':c.entrega_incerta?'<p class="finance-gold">Entrega aguardando conferência do RH.</p>':!c.emitido&&!c.pode_baixar&&!c.pode_emitir?'<p class="finance-muted">Aguardando emissão pela Direção responsável.</p>':""}`;
   }
   async function fetchSpecializationCertificate(data,course){
     const r=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
@@ -1846,11 +1850,20 @@ async function rhLoadPermissions(){
   function rowActions(r){
     if(r.regularizada)return "";
     if(mode==="employee")return `<div class="finance-actions">${r.pode_publicar?actionButton(r,"Publicar no Discord","","publish"):""}${r.pode_responder?(r.pode_aceitar===false?"":actionButton(r,"Aceitar horário","aceitar"))+actionButton(r,"Recusar horário","recusar_horario"):""}${r.pode_cancelar?actionButton(r,"Cancelar solicitação","cancelar"):""}</div>`;
-    return `<div class="finance-actions">${r.pode_publicar?actionButton(r,r.certificado_emitido_em&&!r.discord_canal_separado?"Enviar certificado ao Discord":"Publicar no Discord","","publish"):""}${r.pode_publicar_certificado?actionButton(r,"Enviar certificado ao Discord","certificado","publish"):""}${r.pode_confirmar?actionButton(r,"Confirmar agendamento","confirmar","analyze"):""}${r.pode_concluir?actionButton(r,"Aprovar aluno","aprovado","complete"):""}</div>
+    return `<div class="finance-actions">${r.pode_publicar?actionButton(r,r.certificado_emitido_em&&!r.discord_canal_separado?"Enviar certificado ao Discord":"Publicar no Discord","","publish"):""}${r.pode_confirmar?actionButton(r,"Confirmar agendamento","confirmar","analyze"):""}${r.pode_concluir?actionButton(r,"Aprovar aluno","aprovado","complete"):""}</div>
       ${r.pode_reagendar?`<details class="rh-course-decision"><summary>Propor novo horário</summary><form data-rhc-decision="reagendar" data-id="${esc(r.id)}"><div class="rh-date-grid"><label>Data<input type="date" name="data" min="${esc(today)}" required></label><label>Horário<input type="time" name="hora" required></label></div><label>Observação<textarea name="observacao" maxlength="500" rows="2"></textarea></label><button class="finance-button primary" type="submit">Enviar proposta</button></form></details>`:""}
       ${r.pode_recusar?`<details class="rh-course-decision"><summary>Recusar solicitação</summary><form data-rhc-decision="recusar" data-id="${esc(r.id)}"><label>Motivo<textarea name="observacao" maxlength="500" required rows="2"></textarea></label><button class="finance-button" type="submit">Confirmar recusa</button></form></details>`:""}
       ${r.pode_concluir?`<details class="rh-course-decision"><summary>Reprovar aluno</summary><form data-rhc-decision="reprovado" data-id="${esc(r.id)}"><label>Parecer<textarea name="observacao" maxlength="500" required rows="3"></textarea></label><button class="finance-button" type="submit">Confirmar reprovação</button></form></details>`:""}
-      ${r.pode_emitir?`<details class="rh-course-decision" ${r.discord_certificado_publicado?"":"open"}><summary>${r.certificado_emitido_em?"Certificado emitido":"Certificado pendente"}</summary><form data-rhc-certificate data-id="${esc(r.id)}" data-course="${esc(r.curso_codigo)}"><label>Fonte da assinatura<select name="fonte" required>${(r.certificado_fonte?[r.certificado_fonte]:r.fontes).map(f=>`<option value="${esc(f)}">${esc(signatureDisplayName(f))}</option>`).join("")}</select></label><button type="submit" class="finance-button primary">${r.certificado_emitido_em?"Baixar certificado":"📄 Gerar certificado"}</button></form></details>`:""}`;
+      ${operationalCertificateActions(r)}`;
+  }
+  function operationalCertificateActions(r){
+    if(r.especializacao||r.regularizada||r.situacao!=="aprovado")return "";
+    if(r.certificacao_finalizada)return '<p class="finance-green">✓ Curso finalizado</p>';
+    const action=(kind,label,primary=false)=>`<button class="finance-button ${primary?"primary":""}" type="button" data-rhc-action="${kind}" data-id="${esc(r.id)}" data-course="${esc(r.curso_codigo)}">${label}</button>`;
+    if(r.pode_emitir)return `<div class="rh-course-decision"><p>Certificado pendente</p><form data-rhc-certificate data-id="${esc(r.id)}" data-course="${esc(r.curso_codigo)}"><label>Fonte da assinatura<select name="fonte" required>${r.fontes.map(f=>`<option value="${esc(f)}">${esc(signatureDisplayName(f))}</option>`).join("")}</select></label><button type="submit" class="finance-button primary">📄 Gerar Certificado</button></form></div>`;
+    if(r.pode_publicar_certificado)return '<div class="rh-cert-step"><p class="finance-green">Certificado emitido</p>'+action("cert-publish","Enviar para Discord",true)+'</div>';
+    if(r.pode_finalizar_certificacao)return '<div class="rh-cert-step">'+action("cert-download","Baixar Certificado")+action("cert-finish","Finalizar Curso",true)+'</div>';
+    return "";
   }
   function courseTimeline(r){
     const a=r.avaliacao||{},c=r.certificacao_especializacao||{};
@@ -1959,6 +1972,9 @@ async function rhLoadPermissions(){
     else if(b.dataset.rhcAction==="all"){targetId=null;run(()=>load());}
     else if(b.dataset.rhcAction==="previous")run(()=>load(Math.max(0,offset-20)));
     else if(b.dataset.rhcAction==="next"&&next!==null)run(()=>load(next));
+    else if(b.dataset.rhcAction==="cert-publish"){run(async()=>{const d=await request({action:"course_publish",id:b.dataset.id,destino:"certificado"});await load(offset);return d.message;});}
+    else if(b.dataset.rhcAction==="cert-download"){run(async()=>{await fetchSpecializationCertificate({action:"course_certificate_download",id:b.dataset.id},b.dataset.course);return "Certificado baixado.";});}
+    else if(b.dataset.rhcAction==="cert-finish"){run(async()=>{const d=await request({action:"course_certificate_finish",id:b.dataset.id});await load(offset);return d.message;});}
     else if(b.dataset.rhcAction==="publish"){run(async()=>{const d=await request({action:"course_publish",id:b.dataset.id,destino:b.dataset.decision==="certificado"?"certificado":"solicitacao"});await load(offset);return d.message;});}
     else if(b.dataset.rhcAction.startsWith("spec-")){
       const kind=b.dataset.rhcAction.slice(5),id=b.dataset.id;
@@ -1981,6 +1997,9 @@ async function rhLoadPermissions(){
       }
       if(kind==="certificate_download"){
         run(async()=>{await fetchSpecializationCertificate({action:"specialization_certificate_download",id},b.dataset.course);return "Certificado baixado.";});return;
+      }
+      if(kind==="certificate_finish"){
+        run(async()=>{const d=await request({action:"specialization_certificate_finish",id});await load(offset);return d.message;});return;
       }
       if(kind==="certificate_publish"){
         if(!confirm("Confirma o envio do certificado ao Discord?"))return;
@@ -2023,7 +2042,7 @@ async function rhLoadPermissions(){
       if(kind==="certificate_generate"){
         if(!confirm("Confirma a emissão definitiva do certificado com esta assinatura?"))return;
         const course=form.dataset.course;
-        run(async()=>{await fetchSpecializationCertificate(data,course);await load(offset);void rhRefreshNotices();return "Certificado emitido. Utilize Enviar certificado ao Discord para publicar.";});return;
+        run(async()=>{await request(data);await load(offset);void rhRefreshNotices();return "Certificado emitido. Utilize Enviar para Discord.";});return;
       }
       if(kind==="theory_submit"){
         if(!confirm("Entregar a prova? Esta é a única tentativa desta solicitação."))return;
@@ -2037,14 +2056,9 @@ async function rhLoadPermissions(){
       e.preventDefault();if(busy)return;
       const form=e.target,f=Object.fromEntries(new FormData(form));
       run(async()=>{
-        const r=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"course_certificate",id:form.dataset.id,fonte:f.fonte})});
-        if(!r.ok)throw new Error((await r.json().catch(()=>({}))).message||"Não foi possível emitir.");
-        const pdf=await r.blob();if(pdf.type!=="application/pdf")throw new Error("Certificado não confirmado.");
-        void rhRefreshNotices();
-        const url=URL.createObjectURL(pdf),link=document.createElement("a");link.href=url;link.download=form.dataset.course==="aeromedico"?"certificado-aeromedico.pdf":form.dataset.course==="gam"?"certificado-gam.pdf":"certificado-socorrista.pdf";
-        document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+        await request({action:"course_certificate",id:form.dataset.id,fonte:f.fonte});
         try{await load(offset);}catch(_){return "Certificado gerado. Atualize a lista para enviar ao Discord.";}
-        return "Certificado gerado. Utilize Enviar certificado ao Discord para publicar.";
+        return "Certificado gerado. Utilize Enviar para Discord.";
       });return;
     }
     if(e.target.matches("[data-rhc-decision]")){
@@ -2251,7 +2265,7 @@ function rhExamFormQuestions(fields){
       const attribution=author?`<p class="finance-muted rh-record-author">${movement?"":"<b>Responsável:</b> "}${author}</p>`:"";
       const c=movement?r.conferencia:null;
       const conference=c?`<div class="rh-record-conference"><b class="finance-green">✓ Confirmado no Discord</b><small class="finance-muted">${esc(fmt(c.registrado_em))}</small>${c.responsavel_nome?`<p class="finance-muted">Conferido por ${esc(c.responsavel_nome)}${c.responsavel_cargo?" · "+esc(c.responsavel_cargo):""}</p>`:""}${c.observacao&&c.observacao!=="Alteracao no Discord conferida manualmente pelo RH"&&c.observacao!=="Alteração no Discord conferida manualmente pelo RH"?`<p class="rh-record-note">${esc(c.observacao)}</p>`:""}</div>`:"";
-      return `<article class="finance-card rh-record-event"><div class="finance-row"><b class="${color[code]||""}">${icons[code]||"📋"} ${esc(name)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${previous}${destination}${r.curso?`<p><b>Curso:</b> ${esc(r.curso)}</p>`:""}${r.data_conclusao?`<p><b>Conclusão:</b> ${esc(fmt(r.data_conclusao,true))}</p>`:""}${r.certificado_situacao?`<p class="${r.certificado_situacao==="emitido"?"finance-green":"finance-gold"}">${r.certificado_situacao==="emitido"?"Certificado emitido":"Certificado pendente de emissão"}</p>`:""}${movement?note+attribution:attribution+note}${conference}${movement&&r.situacao_discord==="pendente"?'<small class="finance-gold">Aguardando conferência no Discord</small>':""}</article>`;
+      return `<article class="finance-card rh-record-event"><div class="finance-row"><b class="${color[code]||""}">${icons[code]||"📋"} ${esc(name)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${previous}${destination}${r.curso?`<p><b>Curso:</b> ${esc(r.curso)}</p>`:""}${r.data_conclusao?`<p><b>Conclusão:</b> ${esc(fmt(r.data_conclusao,true))}</p>`:""}${r.certificado_situacao?`<p class="${r.certificado_situacao==="emitido"?"finance-green":"finance-gold"}">${r.certificado_situacao==="emitido"?"Certificado emitido":"Certificado pendente de emissão"}</p>`:""}${movement?note+attribution:attribution+note}${conference}${r.cmo_remocao==="removido"?'<p class="finance-green">✓ Documento de Informação Médica REMOVIDO</p>':""}${movement&&r.situacao_discord==="pendente"?'<small class="finance-gold">Aguardando conferência no Discord</small>':""}</article>`;
     }).join("");
   }
   async function load(page=0){
@@ -2372,7 +2386,7 @@ function rhExamFormQuestions(fields){
   const esc=escapeHTML,labels={admissao:"👤 Admissão",promocao:"⬆️ Promoção",alteracao_funcao:"🔄 Alteração de função",rebaixamento:"⬇️ Rebaixamento",advertencia:"⚠️ Advertência",exoneracao:"❌ Exoneração"},discordState={pendente:"Confirmação manual pendente",conferido:"Discord conferido",nao_aplicavel:"Sem alteração de cargos"};
   let busy=false,opener=null,target=null,ticket=null,offset=0,next=null,changed=false,operation=null,destinations={};
   async function request(data){const r=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||"Não foi possível concluir a movimentação.");return d;}
-  function setBusy(v){busy=v;overlay.querySelectorAll("button,input,select,textarea").forEach(e=>e.disabled=v);}
+  function setBusy(v){busy=v;overlay.querySelectorAll("button,input,select,textarea").forEach(e=>e.disabled=v||e.hasAttribute("data-permanent-disabled"));}
   function syncForm(){
     const form=body.querySelector(".rh-mov-form");if(!form)return;
     const type=form.elements.tipo.value,dest=form.querySelector("[data-mov-dest]"),date=form.querySelector("[data-mov-date]");
@@ -2392,7 +2406,7 @@ function rhExamFormQuestions(fields){
     const d=await request({action:"movement_context",id_cidade:target,offset:page});ticket=d.ticket;offset=page;next=d.next_offset;destinations=d.destinos||{};
     identity.textContent=d.funcionario.nome+" | "+d.funcionario.id_cidade+" · "+d.funcionario.cargo;
     const fmt=v=>v?new Date(v).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}):"—";
-    body.innerHTML=`${d.alteracao_pendente?'<p class="finance-gold">Existe uma alteração de cargo aguardando confirmação no Discord.</p>':""}${d.tipos.length?`<form class="rh-mov-form"><label>Procedimento<select name="tipo" required><option value="">Selecione a movimentação</option>${d.tipos.map(t=>`<option value="${t}">${esc(labels[t])}</option>`).join("")}</select></label><label data-mov-main hidden>Cargo principal de destino<select name="cargo_principal"></select></label><label data-mov-dest hidden><span data-mov-dest-label>Cargo de destino</span><select name="cargo_destino"><option value="">Selecione o cargo</option></select></label><label data-mov-date hidden>Data de admissão<input type="date" name="data_admissao" max="${esc(d.hoje)}" value="${esc(d.hoje)}"></label><label>Observação<textarea name="observacao" maxlength="500" rows="3"></textarea></label><button type="submit" class="finance-button primary">Registrar movimentação</button></form>`:""}<h3 class="rh-section-title">Movimentações registradas</h3>${d.rows.length?d.rows.map(r=>`<article class="finance-card"><div class="finance-row"><b>${esc(labels[r.tipo]||r.tipo)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${r.cargo_destino?`<p>${esc(r.cargo_anterior)} → ${esc(r.cargo_destino)}</p>`:""}${r.data_admissao?`<p>Admissão: ${esc(r.data_admissao.split("-").reverse().join("/"))}</p>`:""}${r.observacao?`<p class="rh-record-note">${esc(r.observacao)}</p>`:""}<p class="finance-muted">Responsável: ${esc(r.responsavel_nome)} · ${esc(r.responsavel_cargo)}</p><p class="${r.situacao_discord==="pendente"?"finance-gold":"finance-muted"}">${esc(discordState[r.situacao_discord])}</p>${r.retificada?'<p class="finance-muted">Registro retificado em auditoria · comunicado original preservado</p>':r.discord_publicado?'<p class="finance-muted">Publicado no Discord</p>':r.discord_entrega_incerta?'<p class="finance-gold">Entrega incerta — consulte o RH.</p>':r.pode_publicar?`<button type="button" class="finance-button" data-rhmove-action="publish" data-id="${esc(r.id)}">Publicar no Discord</button>`:r.tipo==="alteracao_funcao"?'<p class="finance-muted">Alteração de função — registro interno</p>':""}${r.tipo==="exoneracao"&&r.situacao_discord==="conferido"&&!r.retificada?`<button type="button" class="finance-button" data-rhmove-action="cmo-remove" data-id="${esc(r.id)}">Conferir remoção da identificação</button>`:""}${r.pode_conferir?`<button type="button" class="finance-button" data-rhmove-action="confirm" data-id="${esc(r.id)}">Confirmar alteração manual no Discord</button>`:""}</article>`).join(""):'<p class="finance-muted">Nenhuma movimentação registrada.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhmove-action="previous">Anterior</button>':""}${next!==null?'<button type="button" class="finance-button" data-rhmove-action="next">Próxima</button>':""}</div>`;
+    body.innerHTML=`${d.alteracao_pendente?'<p class="finance-gold">Existe uma alteração de cargo aguardando confirmação no Discord.</p>':""}${d.tipos.length?`<form class="rh-mov-form"><label>Procedimento<select name="tipo" required><option value="">Selecione a movimentação</option>${d.tipos.map(t=>`<option value="${t}">${esc(labels[t])}</option>`).join("")}</select></label><label data-mov-main hidden>Cargo principal de destino<select name="cargo_principal"></select></label><label data-mov-dest hidden><span data-mov-dest-label>Cargo de destino</span><select name="cargo_destino"><option value="">Selecione o cargo</option></select></label><label data-mov-date hidden>Data de admissão<input type="date" name="data_admissao" max="${esc(d.hoje)}" value="${esc(d.hoje)}"></label><label>Observação<textarea name="observacao" maxlength="500" rows="3"></textarea></label><button type="submit" class="finance-button primary">Registrar movimentação</button></form>`:""}<h3 class="rh-section-title">Movimentações registradas</h3>${d.rows.length?d.rows.map(r=>`<article class="finance-card"><div class="finance-row"><b>${esc(labels[r.tipo]||r.tipo)}</b><small class="finance-muted">${esc(fmt(r.registrado_em))}</small></div>${r.cargo_destino?`<p>${esc(r.cargo_anterior)} → ${esc(r.cargo_destino)}</p>`:""}${r.data_admissao?`<p>Admissão: ${esc(r.data_admissao.split("-").reverse().join("/"))}</p>`:""}${r.observacao?`<p class="rh-record-note">${esc(r.observacao)}</p>`:""}<p class="finance-muted">Responsável: ${esc(r.responsavel_nome)} · ${esc(r.responsavel_cargo)}</p><p class="${r.situacao_discord==="pendente"?"finance-gold":"finance-muted"}">${esc(discordState[r.situacao_discord])}</p>${r.retificada?'<p class="finance-muted">Registro retificado em auditoria · comunicado original preservado</p>':r.discord_publicado?'<p class="finance-muted">Publicado no Discord</p>':r.discord_entrega_incerta?'<p class="finance-gold">Entrega incerta — consulte o RH.</p>':r.pode_publicar?`<button type="button" class="finance-button" data-rhmove-action="publish" data-id="${esc(r.id)}">Publicar no Discord</button>`:r.tipo==="alteracao_funcao"?'<p class="finance-muted">Alteração de função — registro interno</p>':""}${r.cmo_remocao==="removido"?'<button type="button" class="finance-button" disabled data-permanent-disabled>✓ Documento de Informação Médica REMOVIDO</button>':r.cmo_remocao==="nao_publicado"?'<p class="finance-muted">Identificação não publicada. Contrato preservado.</p>':r.cmo_remocao==="pendente"?`<button type="button" class="finance-button" data-rhmove-action="cmo-remove" data-id="${esc(r.id)}">Conferir remoção da identificação</button>`:""}${r.pode_conferir?`<button type="button" class="finance-button" data-rhmove-action="confirm" data-id="${esc(r.id)}">Confirmar alteração manual no Discord</button>`:""}</article>`).join(""):'<p class="finance-muted">Nenhuma movimentação registrada.</p>'}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhmove-action="previous">Anterior</button>':""}${next!==null?'<button type="button" class="finance-button" data-rhmove-action="next">Próxima</button>':""}</div>`;
     syncForm();
   }
   async function run(task){if(busy)return;setBusy(true);status.textContent="Aguarde…";try{status.textContent=await task()||"";}catch(e){status.textContent=e.message;}finally{setBusy(false);}}
@@ -2412,7 +2426,7 @@ function rhExamFormQuestions(fields){
     if(b.dataset.rhmoveAction==="close")close();
     else if(b.dataset.rhmoveAction==="previous")run(()=>load(Math.max(0,offset-20)));
     else if(b.dataset.rhmoveAction==="next"&&next!==null)run(()=>load(next));
-    else if(b.dataset.rhmoveAction==="cmo-remove"){run(async()=>{const d=await request({action:"movement_cmo_remove",id:b.dataset.id});return d.message;});}
+    else if(b.dataset.rhmoveAction==="cmo-remove"){run(async()=>{const d=await request({action:"movement_cmo_remove",id:b.dataset.id});if(d.cmo_remocao==="removido"||d.cmo_remocao==="nao_publicado"){b.setAttribute("data-permanent-disabled","");b.textContent=d.cmo_remocao==="removido"?"✓ Documento de Informação Médica REMOVIDO":"Identificação não publicada";changed=true;}await load(offset);return d.message;});}
     else if(b.dataset.rhmoveAction==="publish"){run(async()=>{const d=await request({action:"movement_publish",id:b.dataset.id});await load(offset);return d.message;});}
     else if(b.dataset.rhmoveAction==="confirm"&&confirm("Você confirma que realizou e verificou a alteração no Discord?")){
       run(async()=>{const d=await request({action:"movement_confirm",id:b.dataset.id});changed=true;await load(offset);return d.message;});

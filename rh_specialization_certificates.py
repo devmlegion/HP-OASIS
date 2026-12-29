@@ -11,11 +11,13 @@ from discord_documents import (webhook_url, document_components, message_content
                                DeliveryError, MAX_PDF_BYTES, _plain_text, TZ)
 from rh_course_delivery import publish
 from supabase_repository import RepositoryError
+from rh_course_finalization import finalized,finish
 
 ACTIONS = {
     "specialization_certificate_generate": {"action","id","fonte"},
     "specialization_certificate_download": {"action","id"},
     "specialization_certificate_publish": {"action","id"},
+    "specialization_certificate_finish": {"action","id"},
 }
 
 def rpc(repo,row,actor,action,**extra):
@@ -63,9 +65,11 @@ def view(repo,row,actor,identity,assessment):
     except RepositoryError:return {"modelo_pronto":False}
     if supervisor!=data["supervisor_responsavel"] or direction!=data["direcao_responsavel"]:
         return {"modelo_pronto":False}
-    return {"modelo_pronto":True,
+    closed=finalized(repo,row) if data["publicado"] else False
+    return {"modelo_pronto":True,"emitido":data["emitido"],"finalizado":closed,"emissor":direction,
+            "pode_finalizar":direction and data["publicado"] and not closed,
             "pode_emitir":direction and data["liberado"] and not data["emitido"] and bool(data["fontes"]),
-            "pode_baixar":data["emitido"],
+            "pode_baixar":data["publicado"] and not closed,
             "pode_publicar":direction and data["liberado"] and data["emitido"] and not data["publicado"] and not data["entrega_incerta"],
             "publicado":data["publicado"],"entrega_incerta":data["entrega_incerta"],
             "fontes":data["fontes"] if direction else [],
@@ -100,11 +104,17 @@ def action(payload,actor,identity,repo,row,assessment,publisher=None):
         raise ValueError("Timbrado oficial ainda não aprovado.")
     data=context(repo,row,actor)
     if data["supervisor_responsavel"]!=supervisor or data["direcao_responsavel"]!=direction:raise PermissionError("Responsável divergente.")
+    if kind=="specialization_certificate_finish":
+        if not data["publicado"]:raise PermissionError("Publique o certificado antes de finalizar.")
+        return finish(repo,row,actor)
+    if data["publicado"] and finalized(repo,row):
+        raise PermissionError("Curso finalizado. Solicite segunda via.")
     if kind=="specialization_certificate_download":
-        if not data["emitido"]:raise PermissionError("Aguarde a emissão do certificado.")
+        if not data["publicado"]:raise PermissionError("Aguarde a publicação do certificado.")
         return render(row,data,data["fonte"])
     if not data["liberado"]:raise PermissionError("Certificação ainda não liberada.")
     if kind=="specialization_certificate_generate":
+        if data["emitido"]:raise ValueError("Certificado já emitido. Continue a publicação.")
         font=payload["fonte"]
         if not isinstance(font,str) or font not in data["fontes"] or (data["fonte"] and data["fonte"]!=font):
             raise PermissionError("Fonte não autorizada para o certificado.")
@@ -112,7 +122,7 @@ def action(payload,actor,identity,repo,row,assessment,publisher=None):
         saved=context(repo,row,actor,"emitir",p_fonte=font)
         if not saved["emitido"] or not saved["direcao_responsavel"] or saved["fonte"]!=font or values(saved,font)!=values(data,font):
             raise RepositoryError("Emissão registrada com dados divergentes. Consulte a emissão original.")
-        return pdf
+        return {"ok":True,"message":"Certificado emitido."}
     if not data["emitido"]:raise ValueError("Emita o certificado antes de enviar.")
     if data["publicado"]:return {"ok":True,"message":"Certificado já publicado no Discord."}
     if data["entrega_incerta"]:return {"ok":False,"message":"Entrega pendente de conferência. Não será criado outro envio."}

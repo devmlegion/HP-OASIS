@@ -89,6 +89,10 @@ def record_action(payload,actor,repo=None):
         "p_solicitante":actor["discord_id"],"p_id_cidade":target,
         "p_offset":offset,"p_limite":PAGE})
     record=normalize(result,target or identity["id_cidade"],offset)
+    from rh_cmo import removal_status
+    for item in record["historico"]:
+        if item["tipo_movimentacao"]=="exoneracao" and not item["retificada"]:
+            item["cmo_remocao"]=removal_status(repo,item["id"],history=True)
     # Institutional recognition is separate from completed courses and reports.
     owner=actor["discord_id"] if not target or target==identity["id_cidade"] else None
     if owner is None and (identity["permissoes"].get("acompanhar_cursos") is True

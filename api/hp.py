@@ -259,7 +259,7 @@ class handler(BaseHTTPRequestHandler):
                     return self.json(200,refresh_permissions(rh_public_identity(row,actor),SupabaseRepository(),actor))
                 if payload.get("action") in ("absence_list","absence_register","absence_update","absence_publish"):
                     return self.json(200,absence_action(payload,actor))
-                if payload.get("action") in ("course_list","course_request","course_response","course_instructor_list","course_analyze","course_complete","course_certificate","course_publish") or payload.get("action") in tuple(SPECIALIZATION_FIELDS):
+                if payload.get("action") in ("course_list","course_request","course_response","course_instructor_list","course_analyze","course_complete","course_certificate","course_certificate_download","course_certificate_finish","course_publish") or payload.get("action") in tuple(SPECIALIZATION_FIELDS):
                     result=courses_action(payload,actor)
                     if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
                     return self.json(200,result)
