@@ -2,6 +2,7 @@
 from decimal import Decimal, InvalidOperation
 from supabase_repository import SupabaseRepository, RepositoryError
 import re
+from rh_surgery_draft import catalog_limit
 
 MAX_PRICE = Decimal("9999999999.99")
 MAX_VERSION = 9007199254740991
@@ -101,7 +102,7 @@ def admin_action(payload, actor, repo=None):
     ver=version(payload.get("version"))
     prices=payload.get("prices",{})
     percentage=payload.get("percentage")
-    if not isinstance(prices,dict) or len(prices)>34:
+    if not isinstance(prices,dict) or len(prices)>catalog_limit():
         raise ValueError("Tabela de preços inválida.")
     converted={}
     for k,v in prices.items():

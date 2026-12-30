@@ -66,7 +66,10 @@ def pending_movement(repo,person):
     return bool(rows)
 
 def movement_public(r,actor,role,repo=None):
-    state=None
+    state=None;courses_pending=None
+    if repo is not None and r.get("tipo")=="exoneracao" and not r.get("retificada"):
+        try:courses_pending=len(exoneration_courses_pending(repo,r))
+        except (RepositoryError,ValueError):courses_pending=None
     if repo is not None and r.get("tipo")=="exoneracao" and r.get("situacao_discord")=="conferido" and not r.get("retificada"):
         from rh_cmo import removal_status
         state=removal_status(repo,r["id"])
@@ -75,7 +78,7 @@ def movement_public(r,actor,role,repo=None):
         "cargo_destino":ROLE_NAMES.get(r.get("cargo_destino"),r.get("cargo_destino")),
         "discord_publicado":bool(r.get("discord_publicado_em")),
         "discord_entrega_incerta":bool(r.get("discord_entrega_incerta")),
-        "retificada":r.get("retificada") is True,"cmo_remocao":state,
+        "retificada":r.get("retificada") is True,"cmo_remocao":state,"cursos_discord_pendentes":courses_pending,
         "pode_publicar":r.get("tipo")!="alteracao_funcao" and not r.get("retificada") and not r.get("discord_publicado_em") and not r.get("discord_entrega_incerta"),
         "pode_conferir":not r.get("retificada") and r.get("situacao_discord")=="pendente" and r.get("funcionario_discord_id")!=actor["discord_id"] and (r.get("cargo_anterior") not in DIRECTION or role in DIRECTION)
     }
@@ -131,19 +134,50 @@ def movement_conference(repo,row):
     except (RepositoryError,ValueError,KeyError,TypeError,AttributeError):
         raise DeliveryError("Não foi possível confirmar o responsável pela conferência.") from None
 
-def publish_exoneration_courses(repo,row,actor):
-    """The SQL transaction cancels courses; this only refreshes existing announcements."""
-    from rh_courses import SELECT as COURSE_SELECT,notify
+def exoneration_courses_pending(repo,row):
+    """Scope retries to the exact dismissal event, not a past or future employment."""
+    from rh_courses import SELECT as COURSE_SELECT
     uid=row["funcionario_discord_id"]
+    events=repo._request("rh_historico_funcional",{
+        "funcionario_discord_id":"eq."+uid,"tipo_movimentacao":"eq.curso_cancelado",
+        "dados_novos->>cancelamento_exoneracao_id":"eq."+row["id"],
+        "select":"dados_novos","limit":101})
+    if not isinstance(events,list) or len(events)>100:
+        raise RepositoryError("Histórico de cancelamentos não confirmado.")
+    ids=[]
+    for event in events:
+        data=event.get("dados_novos") or {}
+        if data.get("cancelamento_exoneracao_id")!=row["id"] or data.get("funcionario_discord_id")!=uid:
+            raise RepositoryError("Cancelamento de exoneração divergente.")
+        ids.append(uuid(data.get("id")))
+    if not ids:return []
     rows=repo._request("rh_solicitacoes_cursos",{"funcionario_discord_id":"eq."+uid,
-        "situacao":"eq.cancelado","observacao":"like.Cancelamento automático por exoneração*",
-        "discord_publicado_em":"is.null","discord_entrega_incerta":"eq.false",
-        "discord_mensagem_id":"not.is.null","select":COURSE_SELECT,"limit":8})
-    if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=uid or r.get("situacao")!="cancelado" for r in rows):
+        "id":"in.("+",".join(ids)+")","situacao":"eq.cancelado",
+        "discord_publicado_em":"is.null","discord_mensagem_id":"not.is.null",
+        "select":COURSE_SELECT,"order":"registrado_em.asc,id.asc","limit":100})
+    if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=uid or
+        r.get("id") not in ids or r.get("situacao")!="cancelado" or r.get("certificado_emitido_em") or
+        not r.get("discord_mensagem_id") for r in rows):
         raise RepositoryError("Cursos cancelados não confirmados.")
+    return rows
+
+
+def publish_exoneration_courses(repo,row,actor):
+    """Refresh original announcements only; do not send a duplicate or a certificate."""
+    from rh_courses import notify_exoneration_cancelled
+    rows=exoneration_courses_pending(repo,row)
+    if not rows:return ""
+    remaining=len(rows); deadline=time.monotonic()+10
     for course in rows:
-        try:notify(repo,course,actor)
+        if time.monotonic()>=deadline:break
+        if course.get("discord_entrega_incerta"):continue
+        try:
+            final,_=notify_exoneration_cancelled(repo,course,actor)
+            if final.get("discord_publicado_em"):remaining-=1
         except (RepositoryError,DeliveryError,ValueError):continue
+    return (f"{remaining} comunicado(s) de curso aguardam confirmação no Discord. "
+        "Use Atualizar cursos no Discord na movimentação." if remaining else
+        "Comunicados dos cursos cancelados atualizados no Discord.")
 
 def movement_action(config,payload,actor,repo=None):
     fields={"movement_context":{"action","id_cidade","offset"},"movement_register":{"action","ticket","tipo","cargo_destino","data_admissao","observacao","chave"},
@@ -230,12 +264,14 @@ def movement_action(config,payload,actor,repo=None):
         from rh_cmo import remove_exonerated_card
         try:cmo_message=remove_exonerated_card(repo,row)
         except RepositoryError:cmo_message="Remoção da identificação pendente. Tente novamente na movimentação."
-    if row.get("tipo")=="exoneracao" and action in ("movement_confirm","movement_register"):
-        try:publish_exoneration_courses(repo,row,actor)
-        except (RepositoryError,DeliveryError,ValueError):pass
+    course_message=""
+    if row.get("tipo")=="exoneracao" and action in ("movement_confirm","movement_register","movement_publish"):
+        try:course_message=publish_exoneration_courses(repo,row,actor)
+        except (RepositoryError,DeliveryError,ValueError):
+            course_message="Cursos cancelados; atualização dos comunicados não confirmada. Tente novamente na movimentação."
     if row.get("tipo")=="alteracao_funcao":
         delivery="Alteração de função registrada no histórico, sem comunicado de promoção."
     else:
         row,delivery=deliver(repo,row,lambda r:movement_embed(r,movement_conference(repo,r)))
-    delivery=(delivery+" "+cmo_message).strip()
+    delivery=(delivery+" "+cmo_message+" "+course_message).strip()
     return {"ok":True,"row":movement_public(row,actor,role,repo),"message":(message+" "+delivery).strip()}

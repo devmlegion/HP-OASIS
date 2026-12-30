@@ -1571,5 +1571,142 @@
       "size": 19.9,
       "stamp": 51
     }
+  },
+  "pre_cirurgica": {
+    "fields": {
+      "nome": {
+        "x": 125.177,
+        "y": 150.033,
+        "size": 7.283,
+        "maxWidth": 135,
+        "align": "left",
+        "font": "italic",
+        "color": 1580325
+      },
+      "id": {
+        "x": 293.877,
+        "y": 150.033,
+        "size": 7.283,
+        "maxWidth": 65,
+        "align": "left",
+        "font": "italic",
+        "color": 1580325
+      },
+      "nascimento": {
+        "x": 141.703,
+        "y": 166.541,
+        "size": 7.283,
+        "maxWidth": 90,
+        "align": "left",
+        "font": "italic",
+        "color": 1580325
+      },
+      "sexo": {
+        "x": 238.713,
+        "y": 166.541,
+        "size": 7.283,
+        "maxWidth": 120,
+        "align": "left",
+        "font": "italic",
+        "color": 1580325
+      },
+      "idade": {
+        "x": 85.75,
+        "y": 183.05,
+        "size": 7.283,
+        "maxWidth": 100,
+        "align": "left",
+        "font": "italic",
+        "color": 1580325
+      },
+      "telefone": {
+        "x": 253.417,
+        "y": 183.05,
+        "size": 7.283,
+        "maxWidth": 110,
+        "align": "left",
+        "font": "italic",
+        "color": 1580325
+      },
+      "observacoes": {
+        "x": 63.609,
+        "y": 378.723,
+        "size": 7.283,
+        "maxWidth": 295,
+        "align": "left",
+        "font": "italic",
+        "color": 1580325
+      },
+      "issued": {
+        "x": 209.764,
+        "y": 573.426,
+        "size": 5.827,
+        "maxWidth": 240,
+        "align": "center",
+        "font": "italic",
+        "color": 1059395
+      }
+    },
+    "width": 419.527587890625,
+    "height": 595.2755737304688,
+    "paragraph": {
+      "lines": [
+        "Após avaliação clínica, psicológica e socioemocional, foram analisados a estabilidade",
+        "emocional, o discernimento, a compreensão e as expectativas do paciente em relação",
+        "ao procedimento cirúrgico solicitado."
+      ],
+      "x": 59.238807678222656,
+      "ys": [
+        255.63824462890625,
+        265.8346252441406,
+        276.0310363769531
+      ],
+      "size": 7.040525913238525,
+      "width": 301
+    },
+    "choices": [
+      {
+        "text": "[   ] APTO (Paciente psicologicamente apto para o procedimento solicitado).",
+        "x": 106,
+        "y": 303.4642333984375,
+        "size": 6.0,
+        "font": "regular",
+        "maxWidth": 207
+      },
+      {
+        "text": "[   ] INAPTO",
+        "x": 106,
+        "y": 315.11724853515625,
+        "size": 6.797749042510986,
+        "font": "bold"
+      }
+    ],
+    "signature": {
+      "x": 114.3,
+      "y": 539,
+      "width": 124,
+      "size": 15.5,
+      "stamp": 43
+    },
+    "procedure_choices": {
+      "Mudança de Gênero": [
+        70.5746078491211,
+        203,
+        76.5746078491211,
+        209
+      ],
+      "Crescimento": [
+        183.79974365234375,
+        203,
+        189.79974365234375,
+        209
+      ],
+      "Plástica Facial": [
+        281.52911376953125,
+        203,
+        287.52911376953125,
+        209
+      ]
+    }
   }
 }

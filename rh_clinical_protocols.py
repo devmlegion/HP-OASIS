@@ -1,5 +1,6 @@
 """Immutable in-game clinical consultations; authorization is checked again by SQL."""
 import os
+import rh_surgery_draft as surgery
 from rh_document_controls import identity_for, active, identifier, patient_id, city_id
 from supabase_repository import SupabaseRepository, RepositoryError
 
@@ -11,13 +12,15 @@ GROUPS = {
 CODES = set().union(*GROUPS.values())
 REQUIRED_PROTOCOL = {"adoption":"adoption","weapons":"weapons","apprentice":"apprentice",
                      "ultra3":"prenatal","ultra6":"prenatal","gestante":"prenatal",
-                     "vaccination":"pediatria","pregnancyTest":"obstetricia"}
+                     "vaccination":"pediatria","pregnancyTest":"obstetricia",surgery.PROTOCOL_CODE:surgery.PROTOCOL_CODE}
 DIRECTION = {"Diretor","Diretora"}
 
 def protocol_scope(identity):
     if not active(identity): return set()
     role=identity.get("cargo")
-    return set(CODES if role in DIRECTION else GROUPS.get(role,set()))
+    scope=set(CODES if role in DIRECTION else GROUPS.get(role,set()))
+    if surgery.ENABLED and role in DIRECTION | {"Psicólogo"}: scope.add(surgery.PROTOCOL_CODE)
+    return scope
 
 def clean_text(value, limit):
     if not isinstance(value,str) or not 1<=len(value.strip())<=limit or "\x00" in value:
@@ -33,6 +36,7 @@ REGISTRY_CODES={"pediatria","obstetricia","prenatal"}
 PSYCHOLOGY_DOCUMENTS={"adoption","weapons","apprentice"}
 
 def patient_profile(repo,code,value,uid):
+    if code==surgery.PROTOCOL_CODE:return surgery.patient_history(repo,uid,value)
     if code not in REGISTRY_CODES:raise ValueError("Cadastro não aplicável.")
     city=city_id(value)
     if not city.lstrip("0"):raise ValueError("Informe um ID válido.")
@@ -86,13 +90,13 @@ def protocol_action(payload, actor, repo=None):
         if identity["cargo"] not in DIRECTION or not identity.get("permissoes",{}).get("gerenciar_provas"):
             raise PermissionError("Gerenciamento exclusivo da Direção.")
         code=payload["codigo"]
-        if code not in CODES|{"puzzles"}: raise ValueError("Protocolo inválido.")
+        if code not in CODES|{"puzzles"}|({surgery.PROTOCOL_CODE} if surgery.ENABLED else set()): raise ValueError("Protocolo inválido.")
         base=None; questions=None
         if action.endswith("save"):
             base=payload["versao"]
             questions=payload["questoes"]
             if type(base) is not int or base<1 or not isinstance(questions,list): raise ValueError("Versão inválida.")
-            expected=15 if code in GROUPS["Psicólogo"] else 20
+            expected=len(surgery.QUESTIONS) if code==surgery.PROTOCOL_CODE else 15 if code in GROUPS["Psicólogo"] else 20
             if (code=="puzzles" and not 15<=len(questions)<=100) or (code!="puzzles" and len(questions)!=expected):
                 raise ValueError("Quantidade de perguntas inválida.")
             fields={"pergunta","esperada"} if code=="puzzles" else {"pergunta"}
@@ -102,8 +106,10 @@ def protocol_action(payload, actor, repo=None):
                 nq={k:clean_text(v,500 if k=="pergunta" else 250) for k,v in q.items()}
                 if nq["pergunta"].casefold() in seen: raise ValueError("Pergunta duplicada.")
                 seen.add(nq["pergunta"].casefold()); normalized.append(nq)
+            if code==surgery.PROTOCOL_CODE and normalized[0]["pergunta"]!=surgery.QUESTIONS[0]:
+                raise ValueError("A pergunta de identificação do procedimento permanece protegida.")
             questions=normalized
-        return result_dict(repo._request("rpc/hp_protocolo_gerenciar",payload={"p_func":uid,"p_codigo":code,"p_base":base,"p_questoes":questions}))
+        return result_dict(repo._request("rpc/hp_pre_cirurgica_gerenciar_v1" if code==surgery.PROTOCOL_CODE else "rpc/hp_protocolo_gerenciar",payload={"p_func":uid,"p_codigo":code,"p_base":base,"p_questoes":questions}))
     if action=="psychology_status":
         code=payload["codigo"];city=city_id(payload["id_paciente"])
         if code not in scope or code not in PSYCHOLOGY_DOCUMENTS:raise PermissionError("Atendimento exclusivo da Psicologia.")
@@ -118,7 +124,7 @@ def protocol_action(payload, actor, repo=None):
         code=payload["codigo"]; city=patient_id(payload["id_paciente"])
         if code not in scope or code not in set(REQUIRED_PROTOCOL.values()): raise PermissionError("Recuperação exclusiva de atendimento vinculado à emissão.")
         if code in REGISTRY_CODES:city=patient_profile(repo,code,city,uid)["id_paciente"]
-        rpc="rpc/hp_atendimento_recuperar"
+        rpc="rpc/hp_pre_cirurgica_recuperar_v1" if code==surgery.PROTOCOL_CODE else "rpc/hp_atendimento_recuperar"
         data=result_dict(repo._request(rpc,payload={"p_func":uid,"p_codigo":code,"p_paciente":city}))
         if not isinstance(data.get("rows"),list):raise RepositoryError("Atendimentos indisponíveis.")
         rows=[]
@@ -128,6 +134,9 @@ def protocol_action(payload, actor, repo=None):
             identifier(row.get("id"))
             clean={k:row.get(k) for k in ("id","codigo","id_paciente","nome_paciente","laudo","atendimento","iniciado_em","finalizado_em")}
             if code in REGISTRY_CODES:clean["id_cadastro"]=city
+            if code==surgery.PROTOCOL_CODE:
+                if row.get("procedimento") not in surgery.PROCEDURE_NAMES:raise RepositoryError("Procedimento divergente.")
+                clean["procedimento"]=row["procedimento"]
             rows.append(clean)
         return {"rows":rows}
     if action=="psychology_start":
@@ -147,26 +156,36 @@ def protocol_action(payload, actor, repo=None):
         code=payload["codigo"];city=patient_id(payload["id_paciente"]);name=clean_text(payload["nome_paciente"],150)
         if code=="apprentice":
             raise ValueError("Atualize a página e informe o estabelecimento no protocolo de Jovem Aprendiz.")
-        if code in REGISTRY_CODES:
+        if code in REGISTRY_CODES or code==surgery.PROTOCOL_CODE:
+            if code==surgery.PROTOCOL_CODE:city=city_id(city).lstrip("0")
             profile=verify_registry_identity(repo,code,city,name,uid)
             name=profile["nome_paciente"] or name
-        result=result_dict(repo._request("rpc/hp_atendimento_iniciar",payload={"p_func":uid,
+        result=result_dict(repo._request("rpc/hp_pre_cirurgica_iniciar_v1" if code==surgery.PROTOCOL_CODE else "rpc/hp_atendimento_iniciar",payload={"p_func":uid,
             "p_codigo":code,"p_paciente":city,"p_nome":name}))
     else:
         responses=payload["respostas"]
-        if not isinstance(responses,list) or len(responses)!=20: raise ValueError("Responda as 20 perguntas.")
-        result=result_dict(repo._request("rpc/hp_atendimento_finalizar",payload={"p_func":uid,
+        if not isinstance(responses,list) or len(responses) not in ({20,len(surgery.QUESTIONS)} if surgery.ENABLED else {20}): raise ValueError("Responda todas as perguntas do protocolo." if surgery.ENABLED else "Responda as 20 perguntas.")
+        short=len(responses)==len(surgery.QUESTIONS)
+        if short and responses[0] not in surgery.PROCEDURE_NAMES:raise ValueError("Selecione um procedimento cirúrgico válido.")
+        result=result_dict(repo._request("rpc/hp_pre_cirurgica_finalizar_v1" if short else "rpc/hp_atendimento_finalizar",payload={"p_func":uid,
             "p_id":identifier(payload["id"]),"p_respostas":[clean_text(r,300) for r in responses],"p_laudo":clean_text(payload["laudo"],4000)}))
     if result.get("profissional_discord_id")!=uid or result.get("codigo") not in scope:
         raise RepositoryError("Atendimento divergente.")
     identifier(result.get("id"))
-    if not isinstance(result.get("questoes"),list) or len(result["questoes"])!=20:
+    expected=len(surgery.QUESTIONS) if result["codigo"]==surgery.PROTOCOL_CODE else 20
+    if not isinstance(result.get("questoes"),list) or len(result["questoes"])!=expected:
         raise RepositoryError("Protocolo incompleto.")
     if action in ("protocol_start","psychology_start") and not result.get("finalizado_em") and not preview:
         if repo._request("rpc/hp_atendimento_atividade_registrar_v1",payload={"p_func":uid,"p_id":result["id"]}) is not True:
             raise RepositoryError("Atendimento indisponível. Atualize e tente novamente.")
     # No internal database metadata beyond the authenticated professional's own session.
     public={k:result.get(k) for k in ("id","codigo","id_paciente","nome_paciente","questoes","respostas","laudo","atendimento","iniciado_em","finalizado_em","modalidade","estabelecimento","estabelecimento_anterior")}
+    if result["codigo"]==surgery.PROTOCOL_CODE:
+        public["cirurgias_anteriores"]=surgery.patient_history(repo,uid,result["id_paciente"])["historico"]
+    if result["codigo"]==surgery.PROTOCOL_CODE and result.get("finalizado_em"):
+        if not isinstance(result.get("respostas"),list) or len(result["respostas"])!=expected or result["respostas"][0] not in surgery.PROCEDURE_NAMES:
+            raise RepositoryError("Procedimento divergente.")
+        public["procedimento"]=result["respostas"][0]
     if result["codigo"] in REGISTRY_CODES:
         profile=patient_profile(repo,result["codigo"],result["id_paciente"],uid)
         public["id_cadastro"]=profile["id_paciente"]
@@ -180,7 +199,8 @@ def issue_protocol(actor, repo, key, protocol_id, details, issued, values, origi
         profile=verify_registry_identity(repo,code,details["patient_id"],details["patient"],actor["discord_id"])
         if profile.get("telefone") and values.get("telefone")!=profile["telefone"]:
             raise ValueError("Telefone divergente do cadastro existente.")
-    rpc="rpc/hp_atendimento_emitir"
+    rpc="rpc/hp_pre_cirurgica_emitir_v1" if key==surgery.PROTOCOL_CODE else "rpc/hp_atendimento_emitir"
+    if key==surgery.PROTOCOL_CODE:surgery.validate_document(values)
     return result_dict(repo._request(rpc,payload={
         "p_func":actor["discord_id"],"p_id":identifier(protocol_id),"p_tipo":key,
         "p_paciente":patient_id(details["patient_id"]),"p_nome":clean_text(details["patient"],150),

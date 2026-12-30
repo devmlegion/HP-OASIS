@@ -72,11 +72,48 @@ a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
 @media(max-width:480px){.tree{opacity:.65}.tree-right{opacity:.55}.snowflake:nth-child(n+19){display:none}}
 @media(prefers-reduced-motion:reduce){.natal .snowflake{top:var(--still);opacity:.55}.natal .sleigh{right:0;left:0;opacity:.92;transform:none;text-align:center}.natal .sleigh-track{display:flex;justify-content:center;flex-wrap:wrap;white-space:normal;gap:5px;padding:0 8px}.natal a::after{opacity:.45}}
 
+
+/* Pulso Radial aprovado. Tema natalino e autenticação preservados. */
+.radial-fx,.radial-brand{display:none}
+html:not(.natal) a::before{background:radial-gradient(ellipse at 50% 47%,#1d4169,#07192c 48%,#040b17)}
+html:not(.natal) .atmosphere>.line,html:not(.natal) .atmosphere>.cross,html:not(.natal) .logo-wrap{display:none}
+html:not(.natal) .radial-fx{display:block;position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.radial-grid{position:absolute;inset:0;background:linear-gradient(#74b6e91a 1px,transparent 1px),linear-gradient(90deg,#74b6e91a 1px,transparent 1px);background-size:50px 50px;mask-image:radial-gradient(ellipse,transparent 30%,#000 95%);opacity:.65}
+.radar-base,.radial-wave{position:absolute;top:46%;left:50%;width:min(81vw,530px);aspect-ratio:1;border:1px solid #8ed4ff64;border-radius:50%;transform:translate(-50%,-50%)}
+.radar-base{border:1px dashed #75bef75e;background:radial-gradient(circle,#2c7bc123,transparent 70%)}
+.radial-wave{position:absolute;top:46%;left:50%;width:min(81vw,530px);aspect-ratio:1;border:1px solid #8ed4ff64;border-radius:50%;transform:translate(-50%,-50%)}
+@keyframes radialPulse{0%{transform:translate(-50%,-50%) scale(.34);opacity:0}12%{opacity:.82}100%{transform:translate(-50%,-50%) scale(1.8);opacity:0}}
+
+#hp-entry-ecg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.radial-fx .rail{position:absolute;left:0;right:0;top:var(--y);height:1px;background:#72b7ef50}
+html:not(.natal) .entry{width:min(82vw,680px);max-width:none;gap:clamp(35px,6vh,65px)}
+html:not(.natal) .radial-brand{display:block;width:100%;aspect-ratio:1397 / 562;position:relative;filter:drop-shadow(0 5px 26px #428bd888);animation:none}
+.hp-logo-layer{position:absolute;inset:0;display:grid;place-items:center;will-change:opacity,filter}
+.radial-brand img{width:100%;max-height:none;height:auto;filter:none;animation:none}
+.hp-standard{opacity:1;animation:hpStandardDissolve 16s cubic-bezier(.42,0,.58,1) infinite}
+.hp-aero{opacity:0;animation:hpAeroDissolve 16s cubic-bezier(.42,0,.58,1) infinite}
+.hp-aero-frame{display:block;position:absolute;left:-5.8274159%;top:-3.9160085%;width:109.9143463%;aspect-ratio:1247 / 474;overflow:hidden;max-width:none}
+.radial-brand .hp-aero-frame img{position:absolute;top:-20.25316456%;left:0;width:100%;max-width:none}
+@keyframes hpStandardDissolve{0%,30%,100%{opacity:1;filter:blur(0px)}50%,80%{opacity:0;filter:blur(5px)}}
+@keyframes hpAeroDissolve{0%,30%,100%{opacity:0;filter:blur(5px)}50%,80%{opacity:1;filter:blur(0px)}}
+.radial-fx .cross{width:36px;height:36px;position:absolute;left:var(--x);top:var(--y);opacity:.65;color:#78bcf5;animation:hpRadialFloat 5s ease-in-out infinite alternate;animation-delay:var(--d);filter:drop-shadow(0 0 12px #4a9bee80)}
+.radial-fx .cross::before,.radial-fx .cross::after{content:"";inset:0;position:absolute;margin:auto;border-radius:2px;background:#65b8ed75;width:10px;height:36px;transform:none;box-shadow:none}
+.radial-fx .cross::after{width:36px;height:10px}
+.radial-fx .medical-symbol{position:absolute;left:var(--x);top:var(--y);width:36px;height:36px;display:grid;place-items:center;color:#78bcf5;font:32px/1 "Segoe UI Symbol","Noto Sans Symbols 2","DejaVu Sans",sans-serif;opacity:.55;animation:hpRadialFloat 5s ease-in-out infinite alternate;animation-delay:var(--d);filter:drop-shadow(0 0 9px #4a9bee80)}
+.radial-fx .medical-symbol-varied{font-size:var(--symbol-size);width:var(--symbol-size);height:var(--symbol-size)}
+@keyframes hpRadialFloat{0%{transform:translate(0,0);opacity:.3}100%{transform:translate(38px,-54px);opacity:.85}}
+html:not(.natal) .prompt{display:flex;align-items:center;gap:12px;font-size:13px;text-transform:uppercase;letter-spacing:.18em;font-weight:400;animation:none;color:#e1efff}
+html:not(.natal) .prompt::before{content:"";height:1px;width:32px;background:linear-gradient(90deg,transparent,#abdfff)}
+html:not(.natal) .prompt::after{content:"";height:7px;width:7px;border-top:1px solid #e1efff;border-right:1px solid #e1efff;transform:rotate(45deg)}
+@media(max-width:600px){html:not(.natal) .entry{width:88vw}.radial-fx .cross,.radial-fx .medical-symbol{scale:.7}html:not(.natal) .prompt{font-size:11px}}
+@media(prefers-reduced-motion:reduce){.radial-wave{opacity:0}.hp-standard{opacity:1}.hp-aero{opacity:0}}
+
 </style>
 </head>
 <body>
 <a href="/api/auth/login" aria-label="Clique para iniciar a autenticação com Discord">
   <div class="atmosphere" aria-hidden="true">
+    <div class="radial-fx"><div class="radial-grid"></div><div class="radar-base"></div><div class="radial-wave" style="--delay:-0s"></div><div class="radial-wave" style="--delay:-2s"></div><div class="radial-wave" style="--delay:-4s"></div><div class="radial-wave" style="--delay:-6s"></div><div class="rail" style="--y:44%;--d:0s"></div><div class="rail" style="--y:79%;--d:-1.7s"></div><canvas id="hp-entry-ecg" aria-hidden="true"></canvas><i class="cross" style="--x:10%;--y:18%;--d:0s"></i><i class="cross" style="--x:83%;--y:13%;--d:-2s"></i><i class="cross" style="--x:18%;--y:78%;--d:-4s"></i><i class="cross" style="--x:72%;--y:71%;--d:-1s"></i><span class="medical-symbol" style="--x:27%;--y:27%;--d:-2.8s">⚕︎</span><span class="medical-symbol" style="--x:82%;--y:88%;--d:-4.1s">⚕︎</span><span class="medical-symbol medical-symbol-varied" style="--x:43%;--y:10%;--d:-1.4s;--symbol-size:23px" aria-hidden="true">⚕︎</span><span class="medical-symbol medical-symbol-varied" style="--x:65%;--y:24%;--d:-3.6s;--symbol-size:43px" aria-hidden="true">⚕︎</span><span class="medical-symbol medical-symbol-varied" style="--x:8%;--y:60%;--d:-0.8s;--symbol-size:30px" aria-hidden="true">⚕︎</span><span class="medical-symbol medical-symbol-varied" style="--x:44%;--y:86%;--d:-2.2s;--symbol-size:38px" aria-hidden="true">⚕︎</span></div>
     <i class="cross" style="--x:12%;--y:20%;--size:22px;--delay:-1s"></i>
     <i class="cross" style="--x:81%;--y:17%;--size:16px;--delay:-4s"></i>
     <i class="cross" style="--x:20%;--y:67%;--size:12px;--delay:-2s"></i>
@@ -138,6 +175,7 @@ a[aria-disabled="true"] .prompt{opacity:.55;animation:none}
         <i class="frost-cap" style="--x:86.3%;--y:57%;--w:3%;--h:8.7%;--rot:9deg"></i>
       </div>
     </div>
+    <div class="radial-brand" aria-hidden="true"><span class="hp-logo-layer hp-standard"><img src="/logo.png" alt=""></span><span class="hp-logo-layer hp-aero"><span class="hp-aero-frame"><img src="/logo-aeromedico.webp" alt=""></span></span></div>
     <span class="prompt">Clique para entrar</span>
     <p id="message" role="status" hidden></p>
   </div>
@@ -191,6 +229,49 @@ if (retryUntil > Date.now()) {
     if (!retryUntil) clearInterval(timer);
   },1000);
 }
+</script>
+<script>
+(() => {
+  if(document.documentElement.classList.contains("natal"))return;
+  const canvas=document.getElementById("hp-entry-ecg"),ctx=canvas.getContext("2d"),mq=matchMedia("(prefers-reduced-motion: reduce)");
+  if(!ctx)return;
+  let w=0,h=0,dpr=1,time=1.35,last=0,frame=0;
+const beatShape=[[-.45,0],[-.33,0],[-.27,.07],[-.22,.12],[-.17,.06],[-.12,0],[-.075,0],[-.042,-.14],[0,1],[.064,-.32],[.12,0],[.18,0],[.25,.15],[.32,.26],[.39,.10],[.45,0]];
+const clusters=[{start:.12,end:.49,peaks:[.82,1,.66]},{start:.43,end:.8,peaks:[.64,.88,1]}];
+function curve(v){
+  if(v<beatShape[0][0]||v>beatShape.at(-1)[0])return 0;
+  for(let i=1;i<beatShape.length;i++){const [x1,y1]=beatShape[i], [x0,y0]=beatShape[i-1];if(v<=x1)return y0+(y1-y0)*(v-x0)/(x1-x0);}
+  return 0;
+}
+function wave(x,k){const c=clusters[k],q=(x/w-c.start)/(c.end-c.start);if(q<=0||q>=1)return 0;
+  let value=0;
+  for(let j=0;j<3;j++){const center=(j+.5)/3;value+=c.peaks[j]*curve((q-center)*3);}
+  return value;
+}
+function size(){dpr=Math.min(devicePixelRatio||1,1.5);w=canvas.clientWidth;h=canvas.clientHeight;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);paint();}
+function paint(){
+  ctx.clearRect(0,0,w,h);if(!w||!h)return;
+  const amp=Math.min(48,h*.067,w*.083),duration=3.4;
+  for(let k=0;k<2;k++){
+    const y=h*(k?.79:.44),phase=k?1.7:0;
+    const progress=(((time+phase)%duration)+duration)%duration/duration;
+    const head=progress*1.36*w,tail=head-.32*w;
+    const start=Math.max(0,tail),end=Math.min(w,head);
+    if(end<=start)continue;
+    const grad=ctx.createLinearGradient(tail,0,head,0);
+    grad.addColorStop(0,'#43b7f500');grad.addColorStop(.4,'#43b7f5bb');grad.addColorStop(.8,'#43b7f5');grad.addColorStop(1,'#e2faff');
+    ctx.strokeStyle=grad;ctx.shadowColor='#50baff';ctx.shadowBlur=12;ctx.lineWidth=2.4;ctx.lineJoin='round';ctx.lineCap='round';
+    ctx.beginPath();
+    ctx.moveTo(start,y-wave(start,k)*amp*(k?.85:1));
+    for(let x=start+.65;x<end;x+=.65)ctx.lineTo(x,y-wave(x,k)*amp*(k?.85:1));
+    ctx.lineTo(end,y-wave(end,k)*amp*(k?.85:1));ctx.stroke();ctx.shadowBlur=0;
+  }
+}
+function loop(now){frame=0;if(mq.matches||document.hidden)return;if(!last)last=now; if(now-last>=28){time+=Math.min((now-last)/1000,.09);last=now;paint()}frame=requestAnimationFrame(loop)}
+
+  function sync(){if(frame)cancelAnimationFrame(frame);frame=0;last=0;if(!mq.matches&&!document.hidden)frame=requestAnimationFrame(loop);else paint();}
+  window.addEventListener("resize",size,{passive:true});document.addEventListener("visibilitychange",sync);mq.addEventListener?.("change",sync);size();sync();
+})();
 </script>
 </body>
 </html>

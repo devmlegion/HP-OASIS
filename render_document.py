@@ -91,13 +91,22 @@ def render_document(key, values, second=False, issued=None, reissued=None):
                     rgb=0x16803d if value=="POSITIVO" else 0xb91c1c;style="boldItalic"
             width=min(page.rect.width-70, f["maxWidth"]+150) if second and reissued and field=="issued" else f["maxWidth"]
             text(value,f["x"],f["y"],f["size"],width,style,f["align"],rgb)
+        if "procedure_choices" in m:
+            procedure=values.get("procedimento")
+            if procedure not in m["procedure_choices"]:
+                raise ValueError("Selecione um procedimento cirúrgico válido.")
+            x0,y0,x1,y1=m["procedure_choices"][procedure]
+            # Draw the X inside the original vector checkbox, leaving artwork intact.
+            pad=1.05
+            for a,b in (((x0+pad,y0+pad),(x1-pad,y1-pad)),((x0+pad,y1-pad),(x1-pad,y0+pad))):
+                page.draw_line(a,b,color=color(0x101820),width=.8,overlay=True)
         if "paragraph" in m:
             accepted = values.get("parecer")
             options=("APTOS","INAPTOS") if key=="adoption" else ("APTO","INAPTO")
             if accepted not in options: raise ValueError("Informe o parecer do laudo.")
             positive=accepted==options[0]
             para=m["paragraph"]
-            lines=para["lines"] if positive else [
+            lines=para["lines"] if positive or key=="pre_cirurgica" else [
                 "Após avaliação, o profissional responsável registrou o parecer",
                 f"{accepted} para a finalidade indicada neste laudo.",
                 "Consulte as observações clínicas para informações complementares."
@@ -106,7 +115,7 @@ def render_document(key, values, second=False, issued=None, reissued=None):
             for i,choice in enumerate(m["choices"]):
                 line=choice["text"]
                 if (i==0 and positive) or (i==1 and not positive):line=line.replace("[   ]","[ X ]")
-                text(line,choice["x"],choice["y"],choice["size"],211,"bold")
+                text(line,choice["x"],choice["y"],choice["size"],choice.get("maxWidth",211),choice.get("font","bold"))
         sign=m["signature"]
         if sign.get("addLine"):
             page.draw_line((sign["x"]-sign["width"]/2,sign["y"]),(sign["x"]+sign["width"]/2,sign["y"]),color=color(0x193f5b),width=.65)

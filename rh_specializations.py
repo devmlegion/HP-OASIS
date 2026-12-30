@@ -170,6 +170,7 @@ def evaluation(repo,sid,code):
     return rows[0] if rows else None
 
 def assessment_view(repo,row,identity,actor,current):
+    from supabase_repository import RepositoryError
     perms=identity["permissoes"];uid=actor["discord_id"];code=row["curso_codigo"]
     own=row["funcionario_discord_id"]==uid
     direction=bool(perms.get("acompanhar_cursos"))
@@ -204,6 +205,19 @@ def assessment_view(repo,row,identity,actor,current):
             "pode_ver_laudos":bool(confidential and v2 and report),
             "pode_decidir":bool(confidential and designator and live and report and theory and count==5),
             "decisao_repetivel":bool(confidential and designator and v2 and not pending and a.get("decidido_por_discord_id")==uid)}
+    # Display only the assigned supervisor's institutional name, never the Discord ID.
+    if assigned and (own or direction or specialist):
+        supervisor_id=a["avaliador_pratico_discord_id"]
+        # A temporary lookup failure must not hide the course or its permitted actions.
+        try:
+            people=repo._request("rh_funcionarios",{"discord_id":"eq."+supervisor_id,
+                "select":"discord_id,nome","limit":2})
+        except RepositoryError:
+            people=None
+        if (isinstance(people,list) and len(people)==1 and isinstance(people[0],dict)
+                and people[0].get("discord_id")==supervisor_id
+                and isinstance(people[0].get("nome"),str) and people[0]["nome"].strip()):
+            result["supervisor_nome"]=people[0]["nome"]
     if student or confidential: result["acertos_teoricos"]=a.get("acertos_teoricos")
     if confidential: result["resultado_calculado"]=a.get("resultado_calculado")
     return result

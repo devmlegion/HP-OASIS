@@ -211,11 +211,15 @@ def stamp_copy(pdf,code):
 def records_action(payload, actor, repo=None):
     action = payload.get("action")
     schemas = {"prontuario_list":{"action","id_paciente","offset"},
-               "prontuario_complemento":{"action","id","laudo","observacoes"}}
+               "prontuario_complemento":{"action","id","laudo","observacoes"},
+               "prontuario_cirurgias":{"action","id_paciente"}}
     if action not in schemas or set(payload) != schemas[action]:
         raise ValueError("Operação de prontuário inválida.")
     repo = repo or SupabaseRepository()
     identity = identity_for(actor, repo)
+    if action == "prontuario_cirurgias":
+        import rh_surgery_draft as surgery
+        return surgery.record_history(repo, identity, actor["discord_id"], payload["id_paciente"])
     if not record_scope(identity, action == "prontuario_complemento"):
         raise PermissionError("Prontuários restritos à especialidade e à Direção.")
     if action == "prontuario_complemento":

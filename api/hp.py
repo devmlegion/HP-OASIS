@@ -11,7 +11,7 @@ from render_document import render_document,TZ,STYLES,SECOND,MAPS
 from datetime import datetime
 from history_service import history_action
 from repasse_service import finance_action
-from supabase_repository import RepositoryError,CatalogConflict,SupabaseRepository
+from supabase_repository import RepositoryError,CatalogConflict,SurgicalSaleRejection,SupabaseRepository
 from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details,send_training_failure
 from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES,BLOOD_TYPES
 from training_documents import COURSES,render_certificate,validate_fields as validate_training,gam_template_ready
@@ -45,7 +45,9 @@ ROUTES={
     "/api/records/pregnancy":"pregnancy","/api/repasse":"repasse","/api/rh":"rh","/api/rh/presence":"presence","/api/rh/cmo":"cmo"
 }
 # Match the required fields in the panel; clients cannot bypass them with a direct API call.
+import rh_surgery_draft as surgery
 REQUIRED_FIELDS={
+    surgery.PROTOCOL_CODE:" ".join(surgery.PATIENT_FIELDS),
     "adoption":"nome_mae id_mae telefone_mae idade_mae nome_filho id_filho sexo_filho nascimento_filho endereco parecer",
     "weapons":"nome id nascimento sexo idade telefone endereco parecer",
     "apprentice":"nome nascimento sexo id responsavel id_responsavel telefone_responsavel parecer",
@@ -63,6 +65,9 @@ def validate_document_fields(key,values):
         value=values.get(field)
         if not isinstance(value,(str,int,float)) or isinstance(value,bool) or not str(value).strip():
             raise ValueError("Preencha todos os campos obrigatórios do documento.")
+    if key==surgery.PROTOCOL_CODE:
+        surgery.require_release()
+        surgery.validate_document(values)
     if key=="birth" and (values["tipo_parto"] not in ("Parto Normal","Parto Cesárea","Parto Fora do Hospital") or values["local_parto"] not in ("No Hospital","Em casa")):
         raise ValueError("Selecione um tipo e local de parto válidos.")
 
@@ -88,6 +93,7 @@ def validate_signature_access(values,actor):
 
 def panel_script(source,access,signature_roles=(),rh_direction=False,discord_id=None):
     if access not in ("admin","pharmacy","instructor"):raise AuthError("Acesso não autorizado.",403)
+    source=surgery.filter_catalog_source(source)
     if access in ("pharmacy","instructor"):
         # Never send the restricted prices, catalog or document routines to FarmáciaHP.
         source,item_count=re.subn(r'/\* HP_ADMIN_ITEMS_BEGIN \*/.*?/\* HP_ADMIN_ITEMS_END \*/',"",source,flags=re.S)
@@ -231,8 +237,14 @@ class handler(BaseHTTPRequestHandler):
                     raise ValueError("PDF inválido ou grande demais.")
                 ticket=self.headers.get("X-HP-PDF-Ticket","")
                 if not ticket or len(ticket)>4096:raise ValueError("Documento não autorizado.")
-                if unseal(config,ticket,"pdf_ticket").get("second") is True:
+                ticket_data=unseal(config,ticket,"pdf_ticket")
+                if ticket_data.get("second") is True:
                     require_manager(self.current_rh(config),SupabaseRepository())
+                if ticket_data.get("key")==surgery.PROTOCOL_CODE:
+                    surgery.require_release()
+                    from rh_document_controls import identity_for
+                    if surgery.PROTOCOL_CODE not in protocol_scope(identity_for(self.current_rh(config),SupabaseRepository())):
+                        raise PermissionError("Envio exclusivo da Psicologia e Direção.")
                 return self.json(200,send_pdf(config,actor,ticket,self.rfile.read(n)))
             if not 0<n<=65536:raise ValueError("Dados inválidos.")
             if self.headers.get("Content-Type","").split(";")[0].strip()!="application/json":
@@ -244,6 +256,8 @@ class handler(BaseHTTPRequestHandler):
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
+                if payload.get("action")=="surgery_authorization":
+                    return self.json(200,surgery.authorization_lookup(payload,actor))
                 if str(payload.get("action","")).startswith("manual_certificate_"):
                     raise PermissionError("Certificação manual substituída pela segunda via de certificados emitidos.")
                 if payload.get("action") in ("certificate_reprint_lookup","certificate_reprint_generate"):
@@ -252,7 +266,7 @@ class handler(BaseHTTPRequestHandler):
                     return self.json(200,result)
                 if str(payload.get("action","")).startswith(("protocol_","psychology_")):
                     return self.json(200,protocol_action(payload,actor))
-                if payload.get("action") in ("prontuario_list","prontuario_complemento"):
+                if payload.get("action") in ("prontuario_list","prontuario_complemento","prontuario_cirurgias"):
                     return self.json(200,records_action(payload,actor))
                 if payload=={"action":"identity"}:
                     row=rh_synchronize(actor)
@@ -351,8 +365,9 @@ class handler(BaseHTTPRequestHandler):
                         validate_document_fields(key,values)
                     if key in RECORD_TYPES or needs_protocol:
                         allowed=(set(MAPS[key]["fields"])-{"issued","validity"})|{"medico_nome","medico_fonte","parecer"}
+                        if key==surgery.PROTOCOL_CODE:allowed.add("procedimento")
                         values={name:value for name,value in values.items() if name in allowed}
-                    if key in REQUIRED_RECORDS:
+                    if key in REQUIRED_RECORDS or key==surgery.PROTOCOL_CODE:
                         values["observacoes"]=ARCHIVE_NOTICE
                     pdf=render_document(key,values,False,issued=issued)
                     ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=note is not None or needs_protocol)
@@ -363,7 +378,7 @@ class handler(BaseHTTPRequestHandler):
                     if needs_protocol:
                         receipt=issue_protocol(self.current_rh(config),SupabaseRepository(),key,payload["atendimento_id"],document_details(key,values,issued),issued,values,original)
                         if receipt.get("repetido") is True:
-                            if key in ("adoption","weapons","apprentice"):
+                            if key in ("adoption","weapons","apprentice",surgery.PROTOCOL_CODE):
                                 raise RepositoryError("Laudo original já emitido. Não é permitido gerar outro.")
                             issued=datetime.fromisoformat(receipt["emitido_em"].replace("Z","+00:00")).astimezone(TZ)
                             pdf=render_document(key,values,False,issued=issued)
@@ -393,6 +408,7 @@ class handler(BaseHTTPRequestHandler):
             return self.auth_failure(e)
         except PermissionError as e:return self.json(403,{"message":str(e)})
         except CatalogConflict as e:return self.json(409,{"message":str(e),"code":"catalog_changed"})
+        except SurgicalSaleRejection as e:return self.json(400,{"message":str(e)})
         except RepositoryError as e:return self.json(409,{"message":str(e)})
         except DeliveryError as e:return self.json(502,{"message":str(e)})
         except (ValueError,TypeError,KeyError) as e:return self.json(400,{"message":str(e)})

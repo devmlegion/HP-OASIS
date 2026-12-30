@@ -263,6 +263,26 @@ def notify(repo,row,actor,certificate=False):
     return deliver(repo,row,lambda r:course_embed(r)[1],publisher=publisher)
 
 
+def notify_exoneration_cancelled(repo,row,actor):
+    """A dismissal only edits its existing announcement, never POSTs a new one."""
+    mid=row.get("discord_mensagem_id")
+    if row.get("situacao")!="cancelado" or not mid or row.get("certificado_emitido_em"):
+        raise DeliveryError("Comunicado de cancelamento não confirmado.")
+    separate=bool(row.get("discord_canal_separado"))
+    if not separate and row["curso_codigo"] not in COURSES:
+        raise DeliveryError("Canal histórico não confirmado.")
+    url=webhook_url("SOLICITACOES_CURSOS" if separate else COURSES[row["curso_codigo"]][1])
+    def embed(snapshot):
+        if (snapshot.get("id")!=row["id"] or snapshot.get("funcionario_discord_id")!=row["funcionario_discord_id"]
+                or snapshot.get("situacao")!="cancelado" or snapshot.get("certificado_emitido_em")
+                or snapshot.get("discord_mensagem_id")!=mid
+                or bool(snapshot.get("discord_canal_separado"))!=separate
+                or snapshot.get("curso_codigo")!=row["curso_codigo"]):
+            raise DeliveryError("Comunicado de cancelamento divergente.")
+        return course_embed(snapshot,course_history(repo,snapshot) if separate else None)[1]
+    return deliver(repo,row,embed,publisher=lambda snapshot,payload:publish(snapshot,payload,url=url))
+
+
 BLOCKING_STATES=("pendente","agendado","reagendamento","aprovado")
 
 def course_availability(repo,uid,codes):
@@ -459,6 +479,57 @@ def observation(value,required=False):
         raise ValueError("Informe uma observação válida de até 500 caracteres.")
     return value.strip() or None
 
+def instructor_relevant(raw,view,uid):
+    """Only work belonging to this instructor, not completed or cancelled records."""
+    if view.get("regularizada") or view.get("situacao") in ("cancelado","recusado","reprovado"):
+        return False
+    if raw.get("funcionario_discord_id")==uid:
+        return False  # Own request remains available in the student view.
+    a=view.get("avaliacao") or {}
+    state=view.get("situacao")
+    actions=("pode_confirmar","pode_reagendar","pode_recusar","pode_concluir",
+             "pode_emitir","pode_publicar_certificado","pode_baixar_certificado",
+             "pode_finalizar_certificacao")
+    spec_actions=("pode_aceitar_estagio","pode_registrar_consulta","pode_enviar_laudo")
+    if view.get("especializacao"):
+        return state in ("pendente","agendado","reagendamento") and (
+            any(a.get(k) for k in spec_actions) or (
+                state in ("pendente","agendado","reagendamento")
+                and raw.get("instrutor_discord_id") in (None,uid)) or
+            bool(a.get("supervisor_responsavel") and not a.get("laudo_enviado")))
+    if state=="aprovado":
+        return bool(not view.get("certificacao_finalizada") and
+            raw.get("instrutor_discord_id")==uid and (any(view.get(k) for k in actions) or
+                raw.get("discord_certificado_entrega_incerta") or raw.get("discord_entrega_incerta")))
+    return state in ("pendente","agendado","reagendamento") and raw.get("instrutor_discord_id") in (None,uid)
+
+
+def instructor_page(repo,params,selection,build,uid,direction,target=None):
+    """Bounded scan: cursor is the number of raw rows consumed, not filtered rows."""
+    page=int(params.get("offset",0)); cursor=page; displayed=[]; exhausted=False
+    if target is not None or direction:
+        rows=repo._request(EFFECTIVE,params)
+        if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection or
+                (target is not None and r.get("id")!=target) for r in rows):
+            raise RepositoryError("Não foi possível confirmar as solicitações do curso.")
+        return [build(r) for r in rows[:PAGE]],(page+PAGE if len(rows)>PAGE else None),bool(rows)
+    for _ in range(3):
+        rows=repo._request(EFFECTIVE,{**params,"offset":cursor,"limit":PAGE+1})
+        if not isinstance(rows,list) or len(rows)>PAGE+1 or any(r.get("curso_codigo") not in selection for r in rows):
+            raise RepositoryError("Não foi possível confirmar as solicitações do curso.")
+        for i,r in enumerate(rows[:PAGE]):
+            view=build(r)
+            cursor+=1
+            if instructor_relevant(r,view,uid):
+                displayed.append(view)
+                if len(displayed)==PAGE:
+                    return displayed,cursor if i+1<len(rows) else None,True
+        if len(rows)<=PAGE:
+            exhausted=True
+            break
+    return displayed,None if exhausted else cursor,bool(displayed)
+
+
 def instructor_action(payload,actor,identity,repo,current):
     authorized=sorted(c for c in identity["permissoes"]["instrutor_cursos"] if c in COURSES)
     action=payload["action"];uid=actor["discord_id"]
@@ -475,12 +546,13 @@ def instructor_action(payload,actor,identity,repo,current):
         params={"curso_codigo":"in.("+",".join(selection)+")","select":EF_SELECT,
                 "order":"registrado_em.desc,id.desc","offset":offset,"limit":PAGE+1}
         if payload.get("id") is not None:params.update(id="eq."+identifier(payload["id"]),offset=0,limit=1)
-        rows=repo._request(EFFECTIVE,params)
-        if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection or (payload.get("id") is not None and r.get("id")!=identifier(payload["id"])) for r in rows):
-            raise RepositoryError("Não foi possível confirmar as solicitações.")
+        target=identifier(payload["id"]) if payload.get("id") is not None else None
+        if not direction and target is None:params["situacao"]="in.(pendente,agendado,reagendamento)"
+        rows,more,found=instructor_page(repo,params,selection,
+            lambda r:course_view(r,current,actor,identity,repo,True,can_instruct=any(x["codigo"]==r["curso_codigo"] and x["disponivel"] for x in instructor_options(identity["permissoes"]))),
+            uid,direction,target)
         return {"identity":identity,"cursos":prepared,"hoje":current.astimezone(TZ).date().isoformat(),
-                "rows":[course_view(r,current,actor,identity,repo,True,can_instruct=any(x["codigo"]==r["curso_codigo"] and x["disponivel"] for x in instructor_options(identity["permissoes"]))) for r in rows[:PAGE]],
-                "next_offset":offset+PAGE if len(rows)>PAGE else None,"preparacao":not rows and not any(x["disponivel"] for x in prepared),"avaliacao":assessment_policy()}
+                "rows":rows,"next_offset":more,"preparacao":not found and not any(x["disponivel"] for x in prepared),"avaliacao":assessment_policy()}
     if action=="course_instructor_list" and payload.get("grupo","formacao")!="formacao":raise ValueError("Grupo de cursos inválido.")
     if action=="course_analyze":
         authorized += [r["codigo"] for r in instructor_options(identity["permissoes"]) if r["disponivel"]]
@@ -494,12 +566,15 @@ def instructor_action(payload,actor,identity,repo,current):
         params={"curso_codigo":"in.("+",".join(selection)+")",
             "select":EF_SELECT,"order":"registrado_em.desc,id.desc","offset":offset,"limit":PAGE+1}
         if payload.get("id") is not None:params.update(id="eq."+identifier(payload["id"]),offset=0,limit=1)
-        rows=repo._request(EFFECTIVE,params)
-        if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection or (payload.get("id") is not None and r.get("id")!=identifier(payload["id"])) for r in rows):
-            raise RepositoryError("Não foi possível confirmar as solicitações do curso.")
+        target=identifier(payload["id"]) if payload.get("id") is not None else None
+        if not direction and target is None:
+            params["situacao"]="in.(pendente,agendado,reagendamento,aprovado)"
+            params["or"]="(instrutor_discord_id.is.null,instrutor_discord_id.eq."+uid+")"
+        rows,more,_=instructor_page(repo,params,selection,
+            lambda r:workflow_view(repo,r,public_course(r,current,actor,True,can_instruct=r["curso_codigo"] in authorized)),
+            uid,direction,target)
         return {"identity":identity,"cursos":[{"codigo":c,"nome":COURSES[c][0]} for c in visible],
-            "hoje":current.astimezone(TZ).date().isoformat(),"rows":[workflow_view(repo,r,public_course(r,current,actor,True,can_instruct=r["curso_codigo"] in authorized)) for r in rows[:PAGE]],
-            "next_offset":offset+PAGE if len(rows)>PAGE else None}
+            "hoje":current.astimezone(TZ).date().isoformat(),"rows":rows,"next_offset":more}
     sid=identifier(payload.get("id"));require_effective(repo,sid)
     # Recheck the target on the server before calling the transactional RPC. The
     # database also locks and checks ownership, states, and authorized courses.

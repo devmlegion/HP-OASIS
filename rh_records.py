@@ -85,7 +85,7 @@ def record_action(payload,actor,repo=None):
     elif not identity["permissoes"]["ficha"]:
         raise PermissionError("Ficha funcional não autorizada.")
     # The own-record path never accepts a target ID from the browser.
-    result=repo._request("rpc/hp_rh_agrupada_consultar_ficha",payload={
+    result=repo._request("rpc/hp_rh_agrupada_consultar_ficha_vinculo_v1",payload={
         "p_solicitante":actor["discord_id"],"p_id_cidade":target,
         "p_offset":offset,"p_limite":PAGE})
     record=normalize(result,target or identity["id_cidade"],offset)

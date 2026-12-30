@@ -17,6 +17,9 @@ class RepositoryError(Exception):
 class CourseScheduleConflict(RepositoryError):
     """A known scheduling refusal; the request was not accepted."""
 
+class SurgicalSaleRejection(RepositoryError):
+    pass
+
 class CatalogConflict(RepositoryError):
     """A known SQL rejection, not an uncertain network outcome."""
 
@@ -59,9 +62,18 @@ class SupabaseRepository:
                     if detail.get("code")=="P0001" and detail.get("message") in ("Atendimento protegido ou nao autorizado","Atendimento retomado recentemente","Informe o motivo"):
                         raise RepositoryError(detail["message"]) from None
                 except (ValueError,OSError,AttributeError):pass
-            if resource in ("rpc/hp_repasse_venda_configurada","rpc/hp_repasse_venda","rpc/hp_admin_alterar_financeiro") and exc.code==400:
+            if resource in ("rpc/hp_repasse_venda_configurada","rpc/hp_repasse_venda","rpc/hp_admin_alterar_financeiro","rpc/hp_repasse_venda_cirurgia_v1") and exc.code==400:
                 try:
                     detail=json.loads(exc.read(8192))
+                    if detail.get("code")=="P0001" and detail.get("message","").startswith("HP_CIRURGIA: "):
+                        msg={
+                          "HP_CIRURGIA: Laudo ausente, inapto ou utilizado":"Laudo ausente, inapto ou já utilizado. Solicite nova avaliação.",
+                          "HP_CIRURGIA: Cargo nao autorizado":"Operação exclusiva da Cirurgia e Direção.",
+                          "HP_CIRURGIA: Dados invalidos":"Confira os dados do procedimento.",
+                          "HP_CIRURGIA: Consulta psicologica obrigatoria ou cargo nao autorizado":"Consulta psicológica obrigatória ou cargo não autorizado.",
+                          "HP_CIRURGIA: Registro cirurgico autorizado obrigatorio":"Confirme a autorização cirúrgica."
+                        }.get(detail["message"])
+                        if msg: raise SurgicalSaleRejection(msg) from None
                     if detail.get("code")=="P0001" and detail.get("message") in (
                         "Precos ou percentual alterados; atualize o pedido",
                         "Configuracao alterada; atualize o painel",

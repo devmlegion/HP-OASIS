@@ -2024,3 +2024,59 @@ body::before { opacity: .025; }
 /* Sequential course certification; no redundant actions. */
 .rh-cert-step{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .rh-cert-step .finance-button{width:100%}
+
+/* Course lists only: preserve the main catalog and modal workflow. */
+.hp-course-compact{border:1px solid var(--border,#46617a);border-radius:12px;margin:9px 0;background:var(--card-bg,transparent);overflow:hidden}
+.hp-course-compact>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;padding:12px 14px;list-style:none}
+.hp-course-compact>summary::-webkit-details-marker{display:none}
+.hp-course-compact-label{min-width:0;display:grid;gap:5px;flex:1}
+.hp-course-compact-label>small,.hp-course-compact-title small{font-size:11px;color:var(--muted,#94a7bc)}
+.hp-course-compact-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hp-course-chevron{font-size:18px;color:var(--accent,#79bfff);flex:none;transition:transform .15s}
+.hp-course-compact[open]>summary>.hp-course-chevron{transform:rotate(180deg)}
+.hp-course-compact-body{padding:0 10px 10px}
+.hp-course-compact-body>.rh-course-row{margin:0;box-shadow:none}
+.hp-course-dots{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:3px}
+.hp-compact-dot{display:inline-block;width:9px;height:9px;border:1px solid #72839a;border-radius:50%;background:transparent}
+.hp-dot-done{background:#39b881;border-color:#39b881}
+.hp-dot-current{background:#f0ad43;border-color:#f0ad43}
+.hp-dot-failed{background:#dc6269;border-color:#dc6269}
+@media(max-width:600px){.hp-course-compact>summary{padding:10px 12px}.hp-course-compact-body{padding:0 6px 6px}.hp-course-compact-title{font-size:12px}}
+
+
+/* Compact surgery history in the existing responsive clinical panels. */
+.hp-surgery-summary{display:grid;gap:8px;margin-block:8px}
+.hp-surgery-status-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hp-surgery-state{font-size:.8rem;font-weight:650;padding:3px 8px;border-radius:999px;white-space:nowrap;border:1px solid currentColor}
+.hp-surgery-state-ok{color:#249b63}
+.hp-surgery-state-blocked{color:#d65454}
+.hp-surgery-state-waiting{color:inherit;opacity:.85}
+
+
+/* Approved authorization preview: compact decision, then completed surgeries. */
+.hp-surgery-authorization .patient-modal{width:min(100%,520px)}
+.hp-surgery-authorization .patient-modal-header h2{display:flex;align-items:center;gap:9px}
+.hp-surgery-authorization .patient-modal-header h2 svg{width:22px;height:22px;color:#3688c9;flex:none}
+.hp-surgery-authorization form>.patient-form-actions{margin-top:12px}
+.hp-surgery-authorization form>.patient-form-actions:has([data-surgery-confirm][hidden]){display:none}
+.hp-surgery-authorization button[type="submit"]{width:100%;background:#17629b;color:#fff}
+.hp-surgery-authorization [role="status"]:empty{display:none}
+.hp-surgery-announcement{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip-path:inset(50%);white-space:nowrap}
+.hp-surgery-result{display:grid;gap:12px;border-top:1px solid var(--border);padding-top:14px;margin-top:14px}
+.hp-surgery-name{font-size:15px}
+.hp-surgery-decision{display:grid;gap:5px;background:var(--surface);margin:0}
+.hp-surgery-decision small,.hp-surgery-history-row small{display:block;color:var(--muted);line-height:1.5}
+.hp-surgery-result-state{display:flex;align-items:center;gap:7px;font-size:16px}
+.hp-surgery-decision-ok .hp-surgery-result-state{color:#249b63}
+.hp-surgery-decision-blocked .hp-surgery-result-state{color:#d65454}
+.hp-surgery-result-state>span,.hp-surgery-check{display:inline-grid;place-items:center;flex:none;border-radius:100%;width:18px;height:18px;color:white;background:#249b63;font-size:12px;font-weight:700}
+.hp-surgery-decision-blocked .hp-surgery-result-state>span{background:#d65454}
+.hp-surgery-decision-waiting .hp-surgery-result-state>span{background:#967229}
+.hp-surgery-history-row{display:flex;align-items:flex-start;gap:10px;padding-top:10px}
+.hp-surgery-history-row+.hp-surgery-history-row{border-top:1px solid var(--border);margin-top:10px}
+.hp-surgery-history-row>div{min-width:0;overflow-wrap:anywhere}
+.hp-surgery-history-row .hp-surgery-check{margin-top:2px}
+.hp-surgery-history-row strong{display:block;font-size:13px;margin-bottom:2px}
+.hp-surgery-history{margin-bottom:0}
+@media(max-width:600px){.hp-surgery-authorization .patient-modal-header,.hp-surgery-authorization .patient-form{padding:14px}.hp-surgery-authorization .patient-fields{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:9px}.hp-surgery-authorization .patient-field{min-width:0}.hp-surgery-authorization .patient-field input,.hp-surgery-authorization .patient-field select{width:100%;min-width:0}}
+@media(max-width:350px){.hp-surgery-authorization .patient-fields{grid-template-columns:1fr}}

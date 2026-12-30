@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from uuid import UUID
 import re
+import rh_surgery_draft as surgery
 from supabase_repository import SupabaseRepository, RepositoryError
 from catalog_service import snapshot, admin_action, price as catalog_price, json_number, version as catalog_version
 
@@ -37,6 +38,7 @@ def amount(value):
 
 def catalog(access,source=None):
     src=(source if source is not None else SOURCE.read_text(encoding="utf-8")).split("const quantities",1)[0]
+    src=surgery.filter_catalog_source(src)
     if access=="pharmacy":
         for tag in ("HP_ADMIN_ITEMS","HP_ADMIN"):
             src=re.sub(r"/\* "+tag+r"_BEGIN \*/.*?/\* "+tag+r"_END \*/","",src,flags=re.S)
@@ -52,6 +54,8 @@ def sale_items(items,actor):
         if not isinstance(row,dict) or set(row)!={"name","quantity"}:raise ValueError("Item inválido.")
         name=row["name"]; q=row["quantity"]
         if not isinstance(name,str) or name not in allowed or name in seen:raise ValueError("Item indisponível ou duplicado.")
+        if name in surgery.PROCEDURE_NAMES or name==surgery.PROTOCOL_TITLE:
+            raise ValueError("Cobrança de serviços cirúrgicos ainda indisponível.")
         if type(q) is not int or not 1<=q<=100000:raise ValueError("Quantidade inválida.")
         price,tag=allowed[name]
         # Preserve the current catalog; the explicit prohibition applies to sale registration.
@@ -60,7 +64,7 @@ def sale_items(items,actor):
     clean.sort(key=lambda r:r["nome"])
     return clean,amount(sum(r["subtotal"] for r in clean))
 
-def configured_sale_items(items,actor):
+def configured_sale_items(items,actor,*,surgical=False):
     if not isinstance(items,list) or not 1<=len(items)<=100:
         raise ValueError("Selecione os itens da venda.")
     allowed=catalog(actor["access"]);seen=set();clean=[];total=Decimal(0)
@@ -70,6 +74,10 @@ def configured_sale_items(items,actor):
         name,q=row["name"],row["quantity"]
         if not isinstance(name,str) or name not in allowed or name in seen:
             raise ValueError("Item indisponível ou duplicado.")
+        if name in surgery.PROCEDURE_NAMES:
+            if not surgery.ENABLED or not surgical:raise ValueError("Confirme a autorização cirúrgica antes de registrar.")
+            if q!=1:raise ValueError("Registre um procedimento cirúrgico por vez.")
+        if name==surgery.PROTOCOL_TITLE and not surgery.ENABLED:raise ValueError("Serviço ainda indisponível.")
         if type(q) is not int or not 1<=q<=100000:
             raise ValueError("Quantidade inválida.")
         if allowed[name][1]=="NÃO VENDER":
@@ -83,7 +91,7 @@ def configured_sale_items(items,actor):
 
 def rpc(repo,name,payload=None):
     result=repo._request("rpc/hp_repasse_"+name,payload=payload or {})
-    if name in ("venda","venda_configurada","deposito","decidir","reapresentar") and isinstance(result,list):
+    if name in ("venda","venda_configurada","venda_cirurgia_v1","deposito","decidir","reapresentar") and isinstance(result,list):
         if len(result)!=1:raise RepositoryError("Não foi possível confirmar a operação.")
         result=result[0]
     return result
@@ -150,10 +158,25 @@ def finance_action(payload,actor,repo=None):
         return rpc(repo,"ranking",{"p_mes":calendar_month(payload.get("month"),current)})
     if action=="sale":
         if "version" in payload:
-            fields(payload,"action items operation version")
+            fields(payload,"action items operation version cirurgia")
             ver=catalog_version(payload.get("version"))
-            items,total=configured_sale_items(payload.get("items"),actor)
-            return {"venda":rpc(repo,"venda_configurada",{**who,"p_itens":items,"p_valor":str(total),"p_chave":uuid(payload.get("operation")),"p_versao":ver})}
+            surgery_data=payload.get("cirurgia")
+            items,total=configured_sale_items(payload.get("items"),actor,surgical=surgery_data is not None)
+            names={i["nome"]:i for i in items}
+            selected=[code for code,name in surgery.SERVICES.items() if name in names]
+            args={**who,"p_itens":items,"p_valor":str(total),"p_chave":uuid(payload.get("operation")),"p_versao":ver}
+            if selected:
+                surgery.require_release()
+                from rh_document_controls import city_id
+                if len(selected)!=1 or not isinstance(surgery_data,dict) or set(surgery_data)!={"id_paciente","procedimento","realizado"} or surgery_data.get("realizado") is not True or surgery_data.get("procedimento")!=selected[0] or surgery.PROTOCOL_TITLE in names:
+                    raise ValueError("Confirme a realização de um único procedimento cirúrgico autorizado.")
+                patient=city_id(surgery_data["id_paciente"]).lstrip("0")
+                if not patient:raise ValueError("Informe um ID válido.")
+                return {"venda":rpc(repo,"venda_cirurgia_v1",{**args,"p_paciente":patient,"p_procedimento":selected[0]})}
+            if surgery_data is not None:raise ValueError("Dados cirúrgicos sem procedimento selecionado.")
+            if surgery.PROTOCOL_TITLE in names and (names[surgery.PROTOCOL_TITLE]["quantidade"]!=1 or names.get("Consulta ( Psicólogo )",{}).get("quantidade")!=1):
+                raise ValueError("Selecione uma consulta psicológica para o laudo pré-cirúrgico.")
+            return {"venda":rpc(repo,"venda_configurada",args)}
         # Previous app clients can register only while the SQL compatibility guard allows it.
         fields(payload,"action items operation")
         items,total=sale_items(payload.get("items"),actor)

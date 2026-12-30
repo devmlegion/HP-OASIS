@@ -15,6 +15,7 @@ DOCUMENT_COLOR=0x95A5A6
 PSYCHOLOGY_COLORS={"Laudo Psicológico - Adoção":0x36A269,"Laudo Psicológico - Porte de Armas":0xE58A3B,"Laudo Psicológico - Jovem Aprendiz":0x3983C9}
 COMPONENTS_V2=32768
 DOCS={
+ "pre_cirurgica":("PSICOLOGIA","Laudo Psicológico - Avaliação Pré-Cirúrgica"),
  "adoption":("PSICOLOGIA","Laudo Psicológico - Adoção"),
  "weapons":("PSICOLOGIA","Laudo Psicológico - Porte de Armas"),
  "apprentice":("PSICOLOGIA","Laudo Psicológico - Jovem Aprendiz"),
@@ -41,6 +42,9 @@ class DeliveryError(Exception):
 
 def route(key,second):
     if key not in DOCS or second and key not in SECOND:raise ValueError("Documento inválido.")
+    if key=="pre_cirurgica":
+        from rh_surgery_draft import require_release
+        require_release()
     specialty,title=DOCS[key]
     return ("RH","2ª Via - "+title) if second else (specialty,title)
 
