@@ -5,7 +5,7 @@ from types import MappingProxyType
 from pathlib import Path
 import re
 
-ENABLED = False
+ENABLED = True
 PROTOCOL_CODE = "pre_cirurgica"
 PROTOCOL_TITLE = "Laudo Psicológico – Avaliação Pré-Cirúrgica"
 PLACEHOLDER_PRICES = MappingProxyType({
