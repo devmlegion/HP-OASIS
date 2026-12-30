@@ -82,6 +82,7 @@ html:not(.natal) .radial-fx{display:block;position:absolute;inset:0;overflow:hid
 .radar-base,.radial-wave{position:absolute;top:46%;left:50%;width:min(81vw,530px);aspect-ratio:1;border:1px solid #8ed4ff64;border-radius:50%;transform:translate(-50%,-50%)}
 .radar-base{border:1px dashed #75bef75e;background:radial-gradient(circle,#2c7bc123,transparent 70%)}
 .radial-wave{position:absolute;top:46%;left:50%;width:min(81vw,530px);aspect-ratio:1;border:1px solid #8ed4ff64;border-radius:50%;transform:translate(-50%,-50%)}
+.radial-wave{border:2px solid #78cbff;animation:radialPulse 8s ease-out infinite;animation-delay:var(--delay);box-shadow:0 0 18px #4bafff50}
 @keyframes radialPulse{0%{transform:translate(-50%,-50%) scale(.34);opacity:0}12%{opacity:.82}100%{transform:translate(-50%,-50%) scale(1.8);opacity:0}}
 
 #hp-entry-ecg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}

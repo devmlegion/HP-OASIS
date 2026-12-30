@@ -1627,12 +1627,6 @@ function openProntuario(){
       for(const row of d.rows){
         const card=document.createElement("article");card.className="finance-card rh-course-row";
         card.innerHTML=`<b>${escapeHTML(types[row.tipo_documento]||"Documento")}${row.complemento_de?" · Complemento":""}</b><p>${escapeHTML(row.nome_paciente)} · ${escapeHTML(row.profissional_nome)}</p><p>${escapeHTML(new Date(row.registrado_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}))}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHTML(row.laudo)}</p>${row.protocolo?`<details class="hp-clinical-archive"><summary>Atendimento Clínico</summary><p>Início: ${escapeHTML(new Date(row.iniciado_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}))} · Término: ${escapeHTML(new Date(row.finalizado_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}))}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHTML(row.atendimento)}</p></details>`:""}${row.modalidade==="mudanca_estabelecimento"?"<p><b>Mudança de estabelecimento</b></p>":row.modalidade==="reavaliacao"?"<p><b>Reavaliação periódica</b></p>":""}${row.modalidade==="mudanca_estabelecimento"?`<p>Estabelecimento anterior: ${escapeHTML(row.estabelecimento_anterior||"Não informado no atendimento original")}</p>`:""}${row.estabelecimento?`<p>Estabelecimento: ${escapeHTML(row.estabelecimento)}</p>`:""}${row.observacoes?`<p style="white-space:pre-wrap;overflow-wrap:anywhere"><b>Observações:</b> ${escapeHTML(row.observacoes)}</p>`:""}`;
-        if(row.pode_complementar){
-          const detail=document.createElement("details");detail.innerHTML='<summary>Adicionar complemento</summary><div class="patient-field"><label>Laudo complementar<textarea maxlength="4000" rows="4"></textarea></label><label>Observações<textarea maxlength="2000" rows="3"></textarea></label><button type="button" class="patient-submit-btn">Salvar complemento</button></div>';
-          const [laudo,obs]=detail.querySelectorAll("textarea"),save=detail.querySelector("button");
-          save.addEventListener("click",async()=>{if(!current(seq)||save.disabled)return;if(!laudo.value.trim()){status.textContent="Informe o laudo complementar.";return;}save.disabled=true;try{await documentControlRequest({action:"prontuario_complemento",id:row.id,laudo:laudo.value,observacoes:obs.value});if(current(seq))await load(0);}catch(e){if(current(seq))status.textContent=e.message;}finally{save.disabled=false;}});
-          card.append(detail);
-        }
         rows.append(card);
       }
       for(const [label,page,show] of [["Anterior",offset-20,offset>0],["Próxima",offset+20,d.mais]])if(show){const b=document.createElement("button");b.type="button";b.className="patient-cancel-btn";b.textContent=label;b.addEventListener("click",()=>load(page));pages.append(b);}
@@ -2003,14 +1997,16 @@ async function rhLoadPermissions(){
     const open=new Set([...body.querySelectorAll("details[data-compact-key][open]")].map(d=>d.dataset.compactKey));
     const people=new Map();
     for(const r of rows){const key=String(r.funcionario_id_cidade||"");if(!people.has(key))people.set(key,[]);people.get(key).push(r);}
-    function card(r,key,showPerson){
+    const titleRow=r=>`<span class="hp-course-compact-title"><small>${esc(r.curso)}</small>${courseDots(r)}</span>`;
+    function card(r){
       const k="curso:"+r.id;
-      return `<details class="hp-course-compact" data-compact-key="${esc(k)}" ${open.has(k)?"open":""}><summary><span class="hp-course-compact-label">${showPerson?`<b>${esc(r.funcionario_nome)} | ${esc(key)}</b>`:""}<span class="hp-course-compact-title"><b>${esc(r.curso)}</b><small>${esc(r.situacao_texto)}</small></span>${courseDots(r)}</span><span class="hp-course-chevron" aria-hidden="true">⌄</span></summary><div class="hp-course-compact-body">${rowsMarkup([r])}</div></details>`;
+      return `<details class="hp-course-compact" data-compact-key="${esc(k)}" ${open.has(k)?"open":""}><summary><span class="hp-course-compact-label">${titleRow(r)}</span><span class="hp-course-chevron" aria-hidden="true">⌄</span></summary><div class="hp-course-compact-body">${rowsMarkup([r])}</div></details>`;
     }
     return [...people.entries()].map(([key,list])=>{
-      if(mode==="employee"||list.length===1)return list.map(r=>card(r,key,mode!=="employee")).join("");
+      if(mode==="employee")return list.map(card).join("");
       const k="aluno:"+key,first=list[0];
-      return `<details class="hp-course-compact hp-course-person" data-compact-key="${esc(k)}" ${open.has(k)?"open":""}><summary><span class="hp-course-compact-label"><b>${esc(first.funcionario_nome)} | ${esc(key)}</b><small>${list.length} solicitações</small>${list.map(r=>`<span class="hp-course-compact-title"><small>${esc(r.curso)}</small>${courseDots(r)}</span>`).join("")}</span><span class="hp-course-chevron" aria-hidden="true">⌄</span></summary><div class="hp-course-compact-body">${list.map(r=>card(r,key,false)).join("")}</div></details>`;
+      const expanded=list.length===1?rowsMarkup(list):list.map(card).join("");
+      return `<details class="hp-course-compact hp-course-person" data-compact-key="${esc(k)}" ${open.has(k)?"open":""}><summary><span class="hp-course-compact-label"><b>${esc(first.funcionario_nome)} | ${esc(key)}</b>${list.length>1?`<small>${list.length} solicitações</small>`:""}${list.map(titleRow).join("")}</span><span class="hp-course-chevron" aria-hidden="true">⌄</span></summary><div class="hp-course-compact-body">${expanded}</div></details>`;
     }).join("");
   }
   async function load(page=0){

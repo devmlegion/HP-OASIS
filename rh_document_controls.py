@@ -215,21 +215,15 @@ def records_action(payload, actor, repo=None):
                "prontuario_cirurgias":{"action","id_paciente"}}
     if action not in schemas or set(payload) != schemas[action]:
         raise ValueError("Operação de prontuário inválida.")
+    if action == "prontuario_complemento":
+        raise PermissionError("Prontuário concluído. Não é permitido acrescentar complementos.")
     repo = repo or SupabaseRepository()
     identity = identity_for(actor, repo)
     if action == "prontuario_cirurgias":
         import rh_surgery_draft as surgery
         return surgery.record_history(repo, identity, actor["discord_id"], payload["id_paciente"])
-    if not record_scope(identity, action == "prontuario_complemento"):
+    if not record_scope(identity):
         raise PermissionError("Prontuários restritos à especialidade e à Direção.")
-    if action == "prontuario_complemento":
-        note = note_fields({"laudo":payload["laudo"],"observacoes":payload["observacoes"]})
-        data=repo._request("rpc/hp_prontuario_complementar", payload={
-            "p_responsavel":actor["discord_id"],"p_id":identifier(payload["id"]),
-            "p_laudo":note["laudo"],"p_observacoes":note["observacoes"]})
-        if not isinstance(data,dict) or not data.get("id"):
-            raise RepositoryError("Complemento não confirmado.")
-        return {"ok":True}
     offset=payload["offset"]
     if type(offset) is not int or not 0<=offset<=100000:
         raise ValueError("Página inválida.")
@@ -237,7 +231,7 @@ def records_action(payload, actor, repo=None):
         "p_func":actor["discord_id"],"p_paciente":patient_id(payload["id_paciente"]),"p_offset":offset})
     if not isinstance(data,dict) or not isinstance(data.get("rows"),list) or type(data.get("mais")) is not bool:
         raise RepositoryError("Prontuário indisponível.")
-    scope=record_scope(identity); write=record_scope(identity,True)
+    scope=record_scope(identity)
     from rh_clinical_protocols import protocol_scope
     protocol_read=scope | protocol_scope(identity)
     fields=("id","tipo_documento","id_paciente","nome_paciente","profissional_nome","laudo","observacoes","registrado_em","complemento_de","protocolo","iniciado_em","finalizado_em","atendimento","modalidade","estabelecimento","estabelecimento_anterior")
@@ -247,5 +241,5 @@ def records_action(payload, actor, repo=None):
             or row.get("id_paciente") != patient_id(payload["id_paciente"])):
             raise RepositoryError("Registro de prontuário divergente.")
         identifier(row["id"])
-        rows.append({**{k:row.get(k) for k in fields},"pode_complementar":row.get("protocolo") is not True and row["tipo_documento"] in write})
+        rows.append({**{k:row.get(k) for k in fields},"pode_complementar":False})
     return {"rows":rows,"mais":data["mais"]}
