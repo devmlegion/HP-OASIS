@@ -406,6 +406,8 @@ def courses_action(payload,actor,repo=None,current=None):
             raise PermissionError("Publicação não autorizada.")
         if responsible and row.get("certificado_emitido_em") and (destination=="certificado" or not separate) and finalized(repo,row):
             raise PermissionError("Curso finalizado. Solicite segunda via.")
+        from rh_availability import require
+        require(repo,["curso:"+row["curso_codigo"]])
         row,message=notify(repo,row,actor,certificate=destination=="certificado")
         return {"ok":True,"message":message,"row":public_course(row,current)}
     if action in ("course_instructor_list","course_analyze","course_complete"):
@@ -420,6 +422,8 @@ def courses_action(payload,actor,repo=None,current=None):
             raise ValueError("Resposta inválida.")
         sid=identifier(payload.get("id"));existing=require_effective(repo,sid)
         if existing.get("funcionario_discord_id")!=uid:raise PermissionError("Solicitação não autorizada.")
+        from rh_availability import require
+        require(repo,["curso:"+existing["curso_codigo"]])
         if decision=="aceitar" and existing.get("curso_codigo") in SPECIALIZATIONS and not any(
                 c["codigo"]==existing["curso_codigo"] and c["disponivel"] for c in identity["permissoes"]["especializacoes_aluno"]):
             raise PermissionError("Especialização indisponível.")
@@ -449,6 +453,8 @@ def courses_action(payload,actor,repo=None,current=None):
         raise PermissionError("Você já possui habilitação institucional nesta especialização.")
     if not isinstance(code,str) or code not in {r["codigo"] for r in available}:
         raise ValueError("Curso indisponível.")
+    from rh_availability import require
+    require(repo,["curso:"+code])
     requested=local_datetime(payload.get("pretendido"))
     if requested<=current:raise ValueError("Selecione data e horário futuros.")
     key=identifier(payload.get("chave"))
@@ -584,6 +590,8 @@ def instructor_action(payload,actor,identity,repo,current):
     row=rows[0]
     if row["funcionario_discord_id"]==uid or row.get("instrutor_discord_id") not in (None,uid):
         raise PermissionError("Solicitação própria ou vinculada a outro instrutor.")
+    from rh_availability import require
+    require(repo,["curso:"+row["curso_codigo"]])
     options=public_course(row,current,actor,True)
     args={"p_solicitacao_id":sid,"p_instrutor":uid,"p_cursos_autorizados":authorized}
     if action=="course_analyze":
@@ -624,6 +632,9 @@ def course_certificate(payload,actor,identity,repo):
     if row.get("id")!=sid or code not in authorized or row.get("situacao")!="aprovado" or row.get("instrutor_discord_id")!=uid or row.get("funcionario_discord_id")==uid:
         raise PermissionError("Certificado exclusivo do instrutor responsável por aluno aprovado.")
     kind=payload["action"]
+    if kind!="course_certificate_download":
+        from rh_availability import require
+        require(repo,["curso:"+code])
     published=bool(row.get("certificado_emitido_em") and (row.get("discord_certificado_publicado_em") if row.get("discord_canal_separado") else row.get("discord_publicado_em")))
     if kind=="course_certificate_finish":
         if not published:raise ValueError("Publique o certificado antes de finalizar.")

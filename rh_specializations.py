@@ -431,9 +431,15 @@ def mutate(payload, actor, identity, repo, current):
     direction=perms.get("acompanhar_cursos") is True
     specialist=not own and any(c["codigo"]==code for c in instructor_options(perms))
     if action.startswith("specialization_certificate_"):
+        if not action.endswith("_download"):
+            from rh_availability import require
+            require(repo,["curso:"+code])
         from rh_specialization_certificates import action as certificate_action
         return certificate_action(payload,actor,identity,repo,row,assessment_view(repo,row,identity,actor,current))
     if not (student or direction or specialist):raise PermissionError("Especialização não autorizada.")
+    if action not in ("specialization_laudos",):
+        from rh_availability import require
+        require(repo,["curso:"+code])
     view=assessment_view(repo,row,identity,actor,current)
     if view.get("fluxo_versao")!=2:raise PermissionError("Solicitação não pertence ao novo fluxo.")
     args={"p_solicitacao_id":sid}

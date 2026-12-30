@@ -33,7 +33,7 @@ const data = [
       ["Consulta ( Pediatra )", 10000], ["Carteira de Vacinação", 10000], ["Vacina (cada)", 1500]
     ]}
     /* HP_SURGERY_BEGIN */
-    , { title: "Cirurgia", icon: "stethoscope", items: [
+    , { title: "Cirurgia", icon: "scalpel", items: [
       ["Mudança de Gênero", 100000], ["Crescimento", 100000], ["Plástica Facial", 100000]
     ]}
     /* HP_SURGERY_END */
@@ -48,6 +48,7 @@ const data = [
 ];
 
 let hpClinicalPending=0;
+let hpAvailability=new Set(),hpAvailabilityLoaded=false,hpAvailabilityBusy=false,hpAvailabilityAdminBusy=false,hpAvailabilitySequence=0;
 let hpDocumentPerms={};
 const hpCourses = typeof HP_COURSES === "undefined" ? [] : HP_COURSES;
 const hpCourseDirection=typeof HP_RH_DIRECTION!=="undefined"?HP_RH_DIRECTION:typeof HP_SIGNATURE_ROLES!=="undefined"&&HP_SIGNATURE_ROLES.some(r=>["director","directress"].includes(r));
@@ -233,12 +234,41 @@ function allItems() {
   });
 }
 
+function categoryAvailabilityKey(category){return category?.courses?"cursos:todos":"categoria:"+category?.category;}
+function blockedCategory(category){return hpAvailability.has(categoryAvailabilityKey(category));}
+function blockedGroup(category,group){return blockedCategory(category)||hpAvailability.has("grupo:"+group.title);}
+function blockedItem(name){
+  const item=allItems().find(i=>i.name===name),code=catalogSnapshot?.itens?.find(i=>i.nome===name)?.codigo;
+  return !!item&&(hpAvailability.has("categoria:"+item.category)||hpAvailability.has("grupo:"+item.group)||!!code&&hpAvailability.has("item:"+code));
+}
+function blockedCourse(code){
+  return hpAvailability.has("cursos:todos")||hpAvailability.has("cursos:"+(["aeromedico","socorrista","gam"].includes(code)?"formacao":"especializacao"))||hpAvailability.has("curso:"+code);
+}
+function lockedCard(name,classes="service"){
+  return `<article class="${classes} hp-availability-locked" aria-label="${escapeHTML(name)} · Temporariamente bloqueado"><span class="service-name">${escapeHTML(name)}</span><span class="hp-availability-lock">${categoryIcon("lock")}</span></article>`;
+}
+function applyAvailability(d){
+  if(!Array.isArray(d?.bloqueados)||!d.bloqueados.every(k=>typeof k==="string"))throw new Error("Disponibilidade não confirmada.");
+  const next=new Set(d.bloqueados),changed=!hpAvailabilityLoaded||next.size!==hpAvailability.size||[...next].some(k=>!hpAvailability.has(k));
+  hpAvailability=next;hpAvailabilityLoaded=true;
+  const removed=[];
+  if(!catalogLocked())for(const item of allItems())if(quantityOf(item.name)>0&&blockedItem(item.name)){quantities[item.name]=0;removed.push(item.name);}
+  if(changed||removed.length)render();
+  if(removed.length)alert("Serviços temporariamente bloqueados pela Direção e retirados do pedido: "+removed.join(", ")+".");
+}
+async function refreshAvailability(){
+  if(hpAvailabilityBusy||hpAvailabilityAdminBusy||document.hidden)return;
+  hpAvailabilityBusy=true;const seq=++hpAvailabilitySequence;
+  try{const d=await (await documentControlRequest({action:"availability_list"})).json();if(seq===hpAvailabilitySequence)applyAvailability(d);}
+  catch(e){/* Operations remain protected by the server; keep the last confirmed display. */}
+  finally{hpAvailabilityBusy=false;}
+}
 function quantityOf(name) {
   return quantities[name] || 0;
 }
 
 function changeQuantity(name, amount) {
-  if (catalogLocked() || !catalogReady() || catalogLoading) return;
+  if (catalogLocked() || !catalogReady() || catalogLoading || !hpAvailabilityLoaded || blockedItem(name)) return;
   const next=Math.max(0,quantityOf(name)+amount);
   if(next>100000)return;
   const item=allItems().find(i=>i.name===name);
@@ -268,7 +298,10 @@ function categoryIcon(type) {
     stethoscope: '<path d="M6 3v6a6 6 0 0 0 12 0V3M4 3h4M16 3h4M12 15v2a4 4 0 0 0 8 0v-1"/><circle cx="20" cy="14" r="1.5"/>',
     clipboard: '<rect x="5" y="4" width="14" height="18" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 11h6M9 15h6M9 19h3"/>',
     microscope: '<path d="m6 18 6-6M9 5l4-3 3 4-4 3zM13 9l3 3M5 21h14M8 18a6 6 0 0 0 11-3v-1M17 14h3"/>',
-    brain: '<path d="M12 18V5a3 3 0 0 0-5.8-1A4 4 0 0 0 4 11a4 4 0 0 0 3 7h5ZM12 18V5a3 3 0 0 1 5.8-1A4 4 0 0 1 20 11a4 4 0 0 1-3 7h-5Z"/>',
+    brain: '<path d="M9 22v-5H5v-4l-2-1 3-5c1-4 5-5 9-5 5 0 8 4 8 9 0 4-3 6-5 7v4"/><path d="M13.6 6c-2-2-4.7 0-3.7 2-3 1-1.6 4 1 4-.8 3 3.3 3.5 4 1 2.5 2.5 5.5-.5 3.5-2.5 2.5-2.5 0-5-2.4-4-.5-2-2-1.7-2.4-.5zM13.6 6v7m-3.7-5c2-1 3 0 2 2m4.1-3.5c-1 1-1 2 2.4 4"/>',
+    scalpel: '<path d="m4 21-2-3L14 6l3 3zM14 6l4-4q2-1 4 0l-5 7M5 18l8-8"/>',
+    lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4M12 14v3"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
     pregnant: '<circle cx="13" cy="4.5" r="2"/><path d="M11 8c-2 2-2 5-1 7l-2 6M12 9c4 0 6 3 6 6 0 2-1 4-3 5M11 12c2 1 5 1 7 0M10 15c2 2 5 2 8 1M8 21h9"/>',
     scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8.2 8.2 13.3 13.3M8.2 15.8 21.5 2.5M12 12h.01"/>',
     syringe: '<path d="m18 2 4 4M20 4l-4 4M14 6l4 4-8 8-4-4 8-8ZM8 16l-5 5M11 9l2 2M8 12l2 2"/>',
@@ -289,6 +322,7 @@ function categoryDisplayName(category){return category.displayName||category.cat
 function categoryNotice(category){return category.rh?rhNoticeBadge("total"):category.courses?rhNoticeBadge("staff"):"";}
 function renderSidebar() {
   categorySidebar.innerHTML = data.map((category, index) => {
+    if(blockedCategory(category))return lockedCard(categoryDisplayName(category),"category-nav-item");
     return `<button type="button" class="category-nav-item ${index === selectedCategoryIndex ? "active" : ""}"
       data-category-index="${index}" aria-current="${index === selectedCategoryIndex ? "page" : "false"}">
       <span class="category-nav-icon">${categoryIcon(category.icon)}</span>
@@ -301,6 +335,7 @@ function renderSidebar() {
 
 function renderItem([name, price, tag]) {
   if(!catalogReady())return "";
+  if(blockedItem(name))return lockedCard(name);
   const quantity = quantityOf(name);
   const safeName = escapeHTML(name);
   return `<article class="service ${quantity > 0 ? "selected" : ""}">
@@ -322,6 +357,7 @@ function renderItem([name, price, tag]) {
 function renderWorkspace() {
   const category = data[selectedCategoryIndex];
   if (!category) return;
+  if(blockedCategory(category)){categoryWorkspace.innerHTML=lockedCard(categoryDisplayName(category));return;}
   if(category.administration){
     categoryWorkspace.innerHTML='<div class="workspace-heading"><div><h1>'+categoryIcon(category.icon)+'Painel Administrativo</h1><small class="category-access">APENAS DIREÇÃO</small></div></div><div class="specialty-grid">'+administrativeCards()+'</div>';rhLoadPermissions();return;
   }
@@ -348,7 +384,7 @@ function renderWorkspace() {
           <h1>${categoryIcon(category.icon)}${escapeHTML(categoryDisplayName(category))}</h1>
           <p>${escapeHTML(category.access||"")} · Selecione uma especialidade para visualizar os serviços disponíveis.</p></div>
       </div>
-      <div class="specialty-grid">${category.groups.map((group, index) => `
+      <div class="specialty-grid">${category.groups.map((group, index) => blockedGroup(category,group)?lockedCard(group.title,"specialty-card"):`
         <button type="button" class="specialty-card" data-specialty-index="${index}">
           <span class="specialty-card-icon">${categoryIcon(group.icon)}</span>
           <span class="specialty-card-copy"><strong>${escapeHTML(group.title)}</strong></span>
@@ -364,6 +400,7 @@ function renderWorkspace() {
       renderWorkspace();
       return;
     }
+    if(blockedGroup(category,group)){selectedSpecialtyIndex=null;renderWorkspace();return;}
     categoryWorkspace.innerHTML = `
       <div class="workspace-heading">
         <div><button type="button" class="workspace-back" data-action="back-specialties">← Todas as especialidades</button>
@@ -371,7 +408,7 @@ function renderWorkspace() {
           <h1>${categoryIcon(group.icon)}${escapeHTML(group.title)}</h1>
           <p>Selecione os serviços e ajuste as quantidades desejadas.</p></div>
       </div>
-      ${surgeryAuthorizationButton(group)}<div class="services-grid">${group.items.map(renderItem).join("")}</div>`;
+      <div class="services-grid">${surgeryAuthorizationButton(group)}${group.items.map(renderItem).join("")}</div>`;
     if(group.title==="Cirurgia")rhLoadPermissions();
     return;
   }
@@ -390,6 +427,7 @@ function renderMobileCatalog() {
   categoryWorkspace.classList.add("mobile-catalog");
   categoryWorkspace.innerHTML = data.map((category, index) => {
     let itemsHTML;
+    if(blockedCategory(category))return `<section class="category hp-availability-locked-category"><h2 class="category-toggle hp-availability-locked"><span>${escapeHTML(categoryDisplayName(category))}</span><span class="hp-availability-lock">${categoryIcon("lock")}</span></h2></section>`;
     if(category.administration){
       itemsHTML=`<div class="specialty-grid">${administrativeCards()}</div>`;
     }else if(!category.rh&&!category.courses&&!category.prontuarios&&!catalogReady()){
@@ -401,7 +439,7 @@ function renderMobileCatalog() {
     }else if(category.prontuarios){
       itemsHTML=`<div class="specialty-grid">${prontuarioCard()}</div>`;
     } else if (category.groups) {
-      itemsHTML = category.groups.map(group => `
+      itemsHTML = category.groups.map(group => blockedGroup(category,group)?lockedCard(group.title):`
         <div class="specialty-group">
           <h3 class="specialty-title">${categoryIcon(group.icon)}<span>${escapeHTML(group.title)}</span></h3>
           ${surgeryAuthorizationButton(group)}${group.items.map(renderItem).join("")}
@@ -497,6 +535,7 @@ let patientHistoryState = null;
 let patientHistoryLoading = false;
 let historyRequestId = 0;
 let generatedPatientFiles = [];
+let patientDeliveryBusy=false;
 let patientEmissionId = 0;
 
 const vaccinationRows = [
@@ -1143,7 +1182,9 @@ function openPatientForm(selected = null) {
   }
 }
 
-function closePatientForm() {
+function closePatientForm(force=false) {
+  if(patientDeliveryBusy)return;
+  if(!force&&generatedPatientFiles.some(f=>!f.published)&&!confirm("Há documentos emitidos sem confirmação de publicação. Deseja fechar mesmo assim?"))return;
   clearGeneratedPatientFiles();
   patientOverlay.classList.remove("visible"); patientOverlay.setAttribute("aria-hidden", "true");
   document.getElementById("patientForm").reset(); document.getElementById("patientFields").innerHTML = "";
@@ -1167,10 +1208,12 @@ function clearGeneratedPatientFiles() {
   generatedPatientFiles.forEach(file => URL.revokeObjectURL(file.url));
   generatedPatientFiles = [];
   document.getElementById("patientPdfActions")?.remove();
+  const button=document.querySelector("#patientForm .patient-submit-btn");if(button){button.type="submit";button.onclick=null;}
 }
 
 async function generatePatientPDF() {
-  if (!activePatientDocument) return;
+  if (!activePatientDocument||patientDeliveryBusy) return;
+  if(generatedPatientFiles.length){await advancePatientDelivery();return;}
   const form = document.getElementById("patientForm");
   if (patientHistoryLoading || !form.reportValidity()) return;
   let values = Object.fromEntries(new FormData(form).entries());
@@ -1237,44 +1280,55 @@ async function generatePatientPDF() {
     }
     generatedPatientFiles = prepared;
     if((psychologyDocuments.includes(protocolCode)||protocolCode==="pre_cirurgica")&&!definition.second){clinicalIssued.add(protocolCode);updateSummary();}
-    const actions = document.createElement("div");
-    actions.id = "patientPdfActions";
-    actions.className = "patient-form-actions";
-    actions.style.flexWrap = "wrap";
-    for (const file of generatedPatientFiles) {
-      const link = document.createElement("a");
-      link.className = "patient-cancel-btn";
-      link.href = file.url; link.download = file.filename;
-      link.textContent = generatedPatientFiles.length > 1 ? `Baixar ${file.title}` : "Baixar PDF";
-      actions.appendChild(link);
-      if(file.ticket) {
-        const send=document.createElement("button");
-        send.type="button"; send.className="patient-submit-btn";
-        send.textContent=generatedPatientFiles.length>1 ? `Enviar ${file.title} ao Discord` : "Enviar ao Discord";
-        send.addEventListener("click",async()=>{
-          if(send.disabled)return;
-          send.disabled=true; const label=send.textContent; send.textContent="Enviando…";
-          try {
-            const response=await fetch("/api/documents/send",{
-              method:"POST",headers:{"Content-Type":"application/pdf","X-HP-PDF-Ticket":file.ticket},body:file.blob
-            });
-            const result=await response.json().catch(()=>null);
-            if(!response.ok || !result?.ok)throw new Error(result?.message || "O envio não foi confirmado. Verifique o canal antes de reenviar.");
-            send.textContent="Enviado ao Discord ✓";
-          } catch(error) {
-            send.textContent=label;send.disabled=false;alert(error.message);
-          }
-        });
-        actions.appendChild(send);
-      }
-    }
-    form.appendChild(actions);
+    showPatientDeliveryStage();
+
   } catch (error) {
-    prepared.forEach(file => URL.revokeObjectURL(file.url));
+    if(emissionId===patientEmissionId&&prepared.length){generatedPatientFiles=prepared;showPatientDeliveryStage();}
+    else prepared.forEach(file => URL.revokeObjectURL(file.url));
     if (emissionId === patientEmissionId) alert(error.message);
   } finally {
-    if (emissionId === patientEmissionId) { button.disabled = clinicalIssued.has(protocolCode); button.textContent = button.disabled?"Laudo emitido":priorText; }
+    if (emissionId === patientEmissionId) { if(generatedPatientFiles.length)showPatientDeliveryStage();else{button.disabled=clinicalIssued.has(protocolCode);button.textContent=button.disabled?"Laudo emitido":priorText;} }
   }
+}
+function showPatientDeliveryStage(){
+  const form=document.getElementById("patientForm"),button=form.querySelector(".patient-submit-btn");
+  const ready=generatedPatientFiles.every(f=>f.published);
+  const uncertain=generatedPatientFiles.some(f=>f.uncertain);
+  const next=generatedPatientFiles.find(f=>!f.published);
+  form.querySelectorAll("#patientFields input,#patientFields select,#patientFields textarea,#patientFields button").forEach(el=>el.disabled=true);
+  // No new generation or form resubmission after an emission.
+  button.type="button";button.onclick=()=>void advancePatientDelivery();
+  button.textContent=ready?"Finalizar":uncertain?"Envio não confirmado":generatedPatientFiles.length>1?"Enviar "+next.title+" ao Discord":"Enviar ao Discord";
+  button.disabled=patientDeliveryBusy||uncertain||(!ready&&!next?.ticket);
+  document.getElementById("patientPdfActions")?.remove();
+  const area=document.createElement("div");area.id="patientPdfActions";area.className="hp-patient-delivery";
+  const status=document.createElement("p");status.className="finance-muted";status.setAttribute("role","status");
+  status.textContent=ready?"Publicado no Discord.":uncertain?"Confira a publicação com a Direção. O reenvio está bloqueado.":"Documento emitido.";
+  area.append(status);
+  if(ready)for(const file of generatedPatientFiles){
+    const link=document.createElement("a");link.className="patient-cancel-btn";link.href=file.url;link.download=file.filename;
+    link.textContent=generatedPatientFiles.length>1?"Baixar "+file.title:"Baixar PDF";area.append(link);
+  }
+  form.querySelector(".patient-form-actions").before(area);
+}
+async function advancePatientDelivery(){
+  if(patientDeliveryBusy||!generatedPatientFiles.length)return;
+  if(generatedPatientFiles.every(f=>f.published)){closePatientForm(true);return;}
+  const file=generatedPatientFiles.find(f=>!f.published);
+  if(file.uncertain||!file.ticket)return;
+  patientDeliveryBusy=true;
+  const button=document.querySelector("#patientForm .patient-submit-btn");button.disabled=true;button.textContent="Enviando…";
+  try{
+    const response=await fetch("/api/documents/send",{method:"POST",headers:{"Content-Type":"application/pdf","X-HP-PDF-Ticket":file.ticket},body:file.blob});
+    const result=await response.json().catch(()=>null);
+    if(response.ok&&result?.ok){file.published=true;}
+    else{
+      // An explicit rejection or access/availability refusal occurred before publication.
+      if(!result?.retryable&&![400,401,403].includes(response.status))file.uncertain=true;
+      alert(result?.message||"O envio não foi confirmado.");
+    }
+  }catch(e){file.uncertain=true;alert("O envio não foi confirmado. Confira o canal com a Direção.");}
+  finally{patientDeliveryBusy=false;showPatientDeliveryStage();}
 }
 /* HP_ADMIN_END */
 function openSummary() {
@@ -1326,6 +1380,7 @@ function render() {
 catalog.addEventListener("click", event => {
   const courseButton=event.target.closest("[data-training-course],[data-reprint-course]");
   if(courseButton){openCertificateReprint(courseButton.dataset.reprintCourse||trainingCode[courseButton.dataset.trainingCourse]);return;}
+  if(event.target.closest("[data-availability-admin]")){openAvailabilityAdmin();return;}
   if(event.target.closest("[data-surgery-authorization]")){openSurgeryAuthorization();return;}
   if(event.target.closest("[data-protocol-management]")){openProtocolManagement();return;}
   if(event.target.closest("[data-prontuario-open]")){openProntuario();return;}
@@ -1345,6 +1400,7 @@ catalog.addEventListener("click", event => {
   if (window.innerWidth <= 600) {
     const mobileHeading = event.target.closest(".category-toggle");
     if (mobileHeading) {
+      if(mobileHeading.classList.contains("hp-availability-locked"))return;
       const section = mobileHeading.closest(".category");
       section.classList.toggle("open");
       mobileHeading.setAttribute("aria-expanded", section.classList.contains("open"));
@@ -1378,7 +1434,7 @@ catalog.addEventListener("click", event => {
 catalog.addEventListener("keydown", event => {
   if (window.innerWidth > 600) return;
   const heading = event.target.closest(".category-toggle");
-  if (heading && (event.key === "Enter" || event.key === " ")) {
+  if (heading && !heading.classList.contains("hp-availability-locked") && (event.key === "Enter" || event.key === " ")) {
     event.preventDefault();
     heading.click();
   }
@@ -1400,12 +1456,13 @@ document.addEventListener("keydown", event => {
 patientOverlay.addEventListener("click", event => { if (event.target === patientOverlay) closePatientForm(); });
 /* HP_ADMIN_END */
 
-const specializationIcons={psicologia:"brain",obstetricia:"pregnant",pediatria:"baby",cirurgia:"scissors",anestesiologia:"syringe"};
+const specializationIcons={psicologia:"brain",obstetricia:"pregnant",pediatria:"baby",cirurgia:"scalpel",anestesiologia:"syringe"};
 const trainingCode={trainingAero:"aeromedico",trainingSoc:"socorrista",trainingGam:"gam"};
 const allTrainingCards=[{key:"trainingAero",title:"Formação de Aeromédico"},{key:"trainingSoc",title:"Formação de Socorrista"},{key:"trainingGam",title:"Formação no GAM"}];
 const allSpecializationCards=[["psicologia","Psicologia"],["obstetricia","Obstetrícia"],["pediatria","Pediatria"],["cirurgia","Cirurgia"],["anestesiologia","Anestesiologia"]].map(([codigo,nome])=>({codigo,nome:"Especialização em "+nome}));
 function specializationCard(course){
   const allowed=hpDocumentPerms.segunda_via_certificados===true;
+  if(blockedCourse(course.codigo))return lockedCard(course.nome,"specialty-card");
   const inside=`<span class="specialty-card-icon">${categoryIcon(specializationIcons[course.codigo]||"graduationCap")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.nome)}</strong><small>Segunda via de certificado</small></span>`;
   return allowed?`<button type="button" class="specialty-card" data-reprint-course="${escapeHTML(course.codigo)}">${inside}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`:`<article class="specialty-card">${inside}</article>`;
 }
@@ -1422,13 +1479,13 @@ function preparedAssessmentMarkup(policy){
     <article class="finance-card rh-course-row"><b>Decisão final</b><p>Exclusiva da Direção · Certificação após aprovação</p></article>`;
 }
 function syncSpecializationCategory(perms){
-  const previous=JSON.stringify([hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta,hpDocumentPerms.gerenciar_provas,hpDocumentPerms.historico_cirurgico]);
+  const previous=JSON.stringify([hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta,hpDocumentPerms.gerenciar_provas,hpDocumentPerms.historico_cirurgico,hpDocumentPerms.autorizacao_cirurgica]);
   hpDocumentPerms=perms||{};
   const allowed=hpDocumentPerms.segunda_via_certificados===true;
   const specs=Array.isArray(perms?.especializacoes_gestao)?perms.especializacoes_gestao:[];
   const selected=data[selectedCategoryIndex]?.category;
   const open=Array.from(document.querySelectorAll(".category.open")).map(node=>data[Number(node.querySelector(".category-toggle")?.dataset.mobileCategoryIndex)]?.category);
-  let changed=previous!==JSON.stringify([hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta,hpDocumentPerms.gerenciar_provas,hpDocumentPerms.historico_cirurgico]);
+  let changed=previous!==JSON.stringify([hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta,hpDocumentPerms.gerenciar_provas,hpDocumentPerms.historico_cirurgico,hpDocumentPerms.autorizacao_cirurgica]);
   const sync=(category,entry)=>{
     const index=data.findIndex(c=>c.category===category);
     if(index>=0&&entry&&JSON.stringify(data[index])===JSON.stringify(entry))return;
@@ -1462,6 +1519,7 @@ function trainingGroupsMarkup(category){
     (specialties.length?part("Especializações Médicas",specialties.map(specializationCard).join(""),rhInstructorCard(true)):"");
 }
 function trainingCourseCard(course){
+  if(blockedCourse(trainingCode[course.key]))return lockedCard(course.title,"specialty-card");
   const inside=`<span class="specialty-card-icon">${categoryIcon(course.key==="trainingAero"?"helicopter":course.key==="trainingGam"?"motorcycle":"ambulance")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Segunda via de certificado</small></span>`;
   return hpDocumentPerms.segunda_via_certificados===true?`<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}">${inside}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`:`<article class="specialty-card training-course-card">${inside}</article>`;
 }
@@ -1485,6 +1543,35 @@ async function documentControlRequest(payload){
   const r=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
   if(!r.ok)throw new Error((await r.json().catch(()=>({}))).message||"Não foi possível concluir.");
   return r;
+}
+async function openAvailabilityAdmin(){
+  if(!hpDirectionAccess)return;
+  const overlay=documentControlModal("Disponibilidade dos serviços","Controle exclusivo da Direção",'<div data-availability-list></div><p role="status" data-availability-status></p>');
+  const list=overlay.querySelector("[data-availability-list]"),status=overlay.querySelector("[data-availability-status]");
+  let busy=false;
+  function display(d){
+    if(!overlay.isConnected)return;
+    const map=new Map(d.alvos.map(a=>[a.chave,a])),blocked=new Set(d.bloqueados);
+    function branch(parent,depth=0){
+      if(depth>5)return "";
+      return d.alvos.filter(a=>a.pai===parent).map(a=>{
+        const own=blocked.has(a.chave);let inherited=false,p=a.pai;
+        while(p&&map.has(p)){if(blocked.has(p)){inherited=true;break;}p=map.get(p).pai;}
+        const children=branch(a.chave,depth+1);
+        return `<div class="hp-availability-admin-row"><div class="finance-row"><strong>${escapeHTML(a.nome)}</strong><button type="button" class="finance-button" data-key="${escapeHTML(a.chave)}" data-blocked="${own}">${own?"Desbloquear":"Bloquear"}</button></div>${inherited?'<small class="finance-muted">Bloqueado pela categoria superior</small>':""}</div>${children?'<div class="hp-availability-children">'+children+'</div>':""}`;
+      }).join("");
+    }
+    list.innerHTML=branch(null);
+  }
+  async function load(payload){
+    if(busy)return;busy=true;hpAvailabilityAdminBusy=true;status.textContent="Consultando…";list.querySelectorAll("button").forEach(b=>b.disabled=true);
+    const seq=++hpAvailabilitySequence;
+    try{const d=await (await documentControlRequest(payload)).json();if(seq===hpAvailabilitySequence)applyAvailability(d);display(d);status.textContent="";}
+    catch(e){status.textContent=e.message;}
+    finally{busy=false;hpAvailabilityAdminBusy=false;list.querySelectorAll("button").forEach(b=>b.disabled=false);}
+  }
+  list.addEventListener("click",e=>{const b=e.target.closest("[data-key]");if(!b||busy)return;const blocked=b.dataset.blocked!=="true";void load({action:"availability_set",key:b.dataset.key,blocked});});
+  await load({action:"availability_list"});
 }
 function openCertificateReprint(code){
   if(hpDocumentPerms.segunda_via_certificados!==true)return;
@@ -1517,7 +1604,8 @@ function openCertificateReprint(code){
 const clinicalProtocolNames={pre_cirurgica:"Avaliação Pré-Cirúrgica",psicologia:"Consulta psicológica geral",adoption:"Avaliação para adoção",weapons:"Avaliação para porte de armas",apprentice:"Avaliação para Jovem Aprendiz",obstetricia:"Consulta obstétrica",prenatal:"Consulta de Pré-Natal",pediatria:"Consulta pediátrica",puzzles:"Banco de puzzles"};
 function surgeryAuthorizationButton(group){
   if(group.title!=="Cirurgia")return "";
-  return '<button type="button" class="patient-cancel-btn" data-surgery-authorization '+(hpDocumentPerms.autorizacao_cirurgica===true?"":"hidden")+'>Consultar autorização cirúrgica</button>';
+  if(hpAvailability.has("servico:autorizacao_cirurgica")&&hpDocumentPerms.autorizacao_cirurgica===true)return lockedCard("Consultar autorização cirúrgica");
+  return '<button type="button" class="service hp-surgery-lookup-card" data-surgery-authorization '+(hpDocumentPerms.autorizacao_cirurgica===true?"":"hidden")+'><span class="service-info"><span class="service-name">Consultar autorização cirúrgica</span></span><span class="hp-surgery-lookup-icon">'+categoryIcon("search")+'</span></button>';
 }
 function surgeryProcedureLabel(code){return ({mudanca_genero:"Mudança de Gênero",crescimento:"Crescimento",plastica_facial:"Plástica Facial"})[code]||"";}
 function surgeryProcedureCode(name){return ["mudanca_genero","crescimento","plastica_facial"].find(code=>surgeryProcedureLabel(code)===name);}
@@ -1721,8 +1809,10 @@ if (location.pathname === "/painel") {
     setTimeout(hpPresenceHeartbeat, 1000);
     setTimeout(rhLoadPermissions, 2000);
     setInterval(hpPresenceHeartbeat, 10000);
+    void refreshAvailability();
+    setInterval(refreshAvailability,15000);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) {hpPresenceNext=0;void hpPresenceHeartbeat();rhShowNoticeToast();}
+      if (!document.hidden) {void refreshAvailability();hpPresenceNext=0;void hpPresenceHeartbeat();rhShowNoticeToast();}
     });
   }
 }
@@ -1742,7 +1832,7 @@ function pendingClinicalCard(){
   return hpDocumentPerms.gerenciar_provas===true?`<button type="button" class="specialty-card" data-clinical-pending><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>Atendimentos clínicos pendentes</strong><small>Revisão pela Direção após 24h</small></span><span data-clinical-pending-count class="rh-notice-badge" ${hpClinicalPending?"":"hidden"}>${hpClinicalPending}</span><span class="specialty-card-arrow">→</span></button>`:"";
 }
 function administrativeCards(){
-  return (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
+  return (hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
 }
 function rhHomeCards(){
   return rhAbsenceCard()+`<button type="button" class="specialty-card rh-service-card" data-rh-open="courses" data-rh-course-entry hidden><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>Solicitar cursos</strong><small data-rh-course-label>Aeromédico, Socorrista ou GAM</small></span>${rhNoticeBadge("student")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="record"><span class="specialty-card-icon">${categoryIcon("idCard")}</span><span class="specialty-card-copy"><strong>Minha ficha funcional</strong><small>Cadastro e histórico profissional</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="management" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("users")}</span><span class="specialty-card-copy"><strong>Gestão de RH</strong><small>Quadro de funcionários</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="admissions" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("calendar")}</span><span class="specialty-card-copy"><strong>Avaliação de funcionários</strong><small>Admissões com sete dias ou mais</small></span>${rhNoticeBadge("admission")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>${rhHabilitationCard()}<p class="finance-muted" data-rh-access-status role="status"></p>`;
@@ -1894,6 +1984,7 @@ async function rhLoadPermissions(){
   const actionButton=(r,text,act,kind="response")=>`<button type="button" class="finance-button ${kind==="publish"&&text.startsWith("Enviar certificado")?"primary":""}" data-rhc-action="${kind}" data-id="${esc(r.id)}" data-decision="${act}">${text}</button>`;
   const aptLabel=v=>v==="aprovado"?"APTO":v==="reprovado"?"INAPTO":"Pendente";
   function specializationActions(r){
+    if(blockedCourse(r.curso_codigo))return "";
     if(!r.especializacao)return "";
     const a=r.avaliacao||{},id=esc(r.id);
     if(a.fluxo_versao!==2)return "";
@@ -1942,7 +2033,7 @@ async function rhLoadPermissions(){
   }
   const consultationKeys=new Map();
   function rowActions(r){
-    if(r.regularizada)return "";
+    if(r.regularizada||blockedCourse(r.curso_codigo))return "";
     if(mode==="employee")return `<div class="finance-actions">${r.pode_publicar?actionButton(r,"Publicar no Discord","","publish"):""}${r.pode_responder?(r.pode_aceitar===false?"":actionButton(r,"Aceitar horário","aceitar"))+actionButton(r,"Recusar horário","recusar_horario"):""}${r.pode_cancelar?actionButton(r,"Cancelar solicitação","cancelar"):""}</div>`;
     return `<div class="finance-actions">${r.pode_publicar?actionButton(r,r.certificado_emitido_em&&!r.discord_canal_separado?"Enviar certificado ao Discord":"Publicar no Discord","","publish"):""}${r.pode_confirmar?actionButton(r,"Confirmar agendamento","confirmar","analyze"):""}${r.pode_concluir?actionButton(r,"Aprovar aluno","aprovado","complete"):""}</div>
       ${r.pode_reagendar?`<details class="rh-course-decision"><summary>Propor novo horário</summary><form data-rhc-decision="reagendar" data-id="${esc(r.id)}"><div class="rh-date-grid"><label>Data<input type="date" name="data" min="${esc(today)}" required></label><label>Horário<input type="time" name="hora" required></label></div><label>Observação<textarea name="observacao" maxlength="500" rows="2"></textarea></label><button class="finance-button primary" type="submit">Enviar proposta</button></form></details>`:""}
@@ -2024,8 +2115,9 @@ async function rhLoadPermissions(){
     if(mode==="instructor"){
       body.innerHTML=`<label class="rh-course-filter">Curso<select data-rhc-filter><option value="">Todos os cursos autorizados</option>${d.cursos.map(c=>`<option value="${esc(c.codigo)}" ${courseFilter===c.codigo?"selected":""}>${esc(c.nome)}</option>`).join("")}</select></label><h3 class="rh-section-title">Solicitações recebidas</h3>${compactRows(d.rows)}<div class="finance-actions">${page>0?'<button type="button" class="finance-button" data-rhc-action="previous">Anterior</button>':""}${next!==null?'<button type="button" class="finance-button" data-rhc-action="next">Próxima</button>':""}</div>`;return;
     }
-    const available=d.cursos.filter(c=>c.disponivel===true);
+    const available=d.cursos.filter(c=>c.disponivel===true&&!blockedCourse(c.codigo));
     const courseCatalogRow=c=>{
+      if(blockedCourse(c.codigo))return lockedCard(c.nome,"finance-card");
       const done=c.situacao==="concluido",ongoing=c.situacao==="em_andamento",qualified=c.situacao==="habilitacao_institucional";
       const label=qualified?"Habilitação institucional":done?"Curso concluído":ongoing?"Solicitação em andamento":["registro_divergente","revisao_habilitacao"].includes(c.situacao)?"Revisão necessária":c.grupo==="especializacao"&&!c.disponivel?"Em breve":"Disponível";
       return `<article class="finance-card rh-course-row"><div class="finance-row"><div style="display:flex;align-items:center;gap:10px"><span class="specialty-card-icon">${categoryIcon(c.codigo==="aeromedico"?"helicopter":c.codigo==="socorrista"?"ambulance":c.codigo==="gam"?"motorcycle":specializationIcons[c.codigo]||"graduationCap")}</span><b>${esc(c.nome)}</b></div><span class="${done||qualified?"finance-green":ongoing?"finance-gold":"finance-muted"}">${done||qualified?"✓ ":""}${esc(label)}</span></div>${done?`<small class="finance-muted">${c.certificado_emitido?"Certificado emitido":"Certificado pendente de emissão"}</small>`: ""}</article>`;

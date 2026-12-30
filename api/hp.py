@@ -46,6 +46,7 @@ ROUTES={
 }
 # Match the required fields in the panel; clients cannot bypass them with a direct API call.
 import rh_surgery_draft as surgery
+import rh_availability as availability
 REQUIRED_FIELDS={
     surgery.PROTOCOL_CODE:" ".join(surgery.PATIENT_FIELDS),
     "adoption":"nome_mae id_mae telefone_mae idade_mae nome_filho id_filho sexo_filho nascimento_filho endereco parecer",
@@ -245,7 +246,8 @@ class handler(BaseHTTPRequestHandler):
                     from rh_document_controls import identity_for
                     if surgery.PROTOCOL_CODE not in protocol_scope(identity_for(self.current_rh(config),SupabaseRepository())):
                         raise PermissionError("Envio exclusivo da Psicologia e Direção.")
-                return self.json(200,send_pdf(config,actor,ticket,self.rfile.read(n)))
+                repo=SupabaseRepository()
+                return self.json(200,send_pdf(config,actor,ticket,self.rfile.read(n),repo=repo))
             if not 0<n<=65536:raise ValueError("Dados inválidos.")
             if self.headers.get("Content-Type","").split(";")[0].strip()!="application/json":
                 raise ValueError("Formato de dados inválido.")
@@ -256,7 +258,11 @@ class handler(BaseHTTPRequestHandler):
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
+                if payload.get("action") in ("availability_list","availability_set"):
+                    if homologacao() and payload["action"]=="availability_set":raise PermissionError("Alteração bloqueada na homologação.")
+                    return self.json(200,availability.action(payload,actor))
                 if payload.get("action")=="surgery_authorization":
+                    availability.require(SupabaseRepository(),["servico:autorizacao_cirurgica","item:"+str(payload.get("procedimento",""))])
                     return self.json(200,surgery.authorization_lookup(payload,actor))
                 if str(payload.get("action","")).startswith("manual_certificate_"):
                     raise PermissionError("Certificação manual substituída pela segunda via de certificados emitidos.")
@@ -302,6 +308,7 @@ class handler(BaseHTTPRequestHandler):
                 if key in COURSES:
                     raise PermissionError("Use a certificação com consulta de ID em Formação e Certificação.")
                 if key in CLINICAL_TITLES:
+                    availability.require_document(SupabaseRepository(),key,second)
                     if second or set(payload)-{"key","second","values"}:raise ValueError("Emissão inválida.")
                     issued=datetime.now(TZ)
                     values=payload.get("values")
@@ -311,6 +318,8 @@ class handler(BaseHTTPRequestHandler):
                     return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])
                 if actor["access"]!="admin":raise PermissionError("Documento exclusivo do cargo AdministrativoHP.")
                 if key not in REQUIRED_FIELDS:raise ValueError("Documento inválido.")
+                if not second or payload.get("action")!="search":
+                    availability.require_document(SupabaseRepository(),key,second,payload.get("values"))
                 if second:
                     if key not in SECOND:raise ValueError("Documento sem segunda via disponível.")
                     # Reprints accept only the lookup identity, never editable document data.
@@ -394,6 +403,7 @@ class handler(BaseHTTPRequestHandler):
             if ("pediatria" if route=="vaccination" else "prenatal") not in protocol_scope(identity_for(rh_actor,repo)):
                 raise PermissionError("Histórico exclusivo da especialidade responsável.")
             if payload.get("action")=="save":
+                availability.require_document(repo,"vaccination" if route=="vaccination" else "gestante")
                 validate_signature_access(payload.get("values"),actor)
                 verify_care_history(rh_actor,repo,route,payload.get("atendimento_id"),payload.get("values"))
             if payload.get("action")=="load":

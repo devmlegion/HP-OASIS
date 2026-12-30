@@ -139,6 +139,9 @@ def protocol_action(payload, actor, repo=None):
                 clean["procedimento"]=row["procedimento"]
             rows.append(clean)
         return {"rows":rows}
+    if action in ("protocol_start","psychology_start","protocol_recover"):
+        from rh_availability import require, PROTOCOL_ITEMS
+        require(repo,["item:"+c for c in PROTOCOL_ITEMS.get(payload["codigo"],())])
     if action=="psychology_start":
         code=payload["codigo"];city=city_id(payload["id_paciente"]);name=clean_text(payload["nome_paciente"],150)
         mode=payload["modalidade"]

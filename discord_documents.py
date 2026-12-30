@@ -192,9 +192,10 @@ def make_ticket(config,actor,key,second,pdf,values,issued,*,prontuario=False):
     if not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:
         raise ValueError("Documento excede o limite de envio.")
     details=document_details(key,values,issued)
+    if key=="birth" and not second:details["tipo_parto"]=values["tipo_parto"]
     if prontuario and not second and key in {"adoption","weapons","apprentice","birth"}:details["prontuario"]=True
     message_content(title,details,issued,key in TRAINING)
-    ticket=seal(config,{"purpose":"pdf_ticket","expires":actor["expires"],"discord_id":actor["discord_id"],"key":key,"second":second,"sha256":hashlib.sha256(pdf).hexdigest(),"details":details})
+    ticket=seal(config,{"purpose":"pdf_ticket","expires":actor["expires"],"discord_id":actor["discord_id"],"key":key,"second":second,"emission":secrets.token_hex(32),"sha256":hashlib.sha256(pdf).hexdigest(),"details":details})
     if len(ticket)>4096:raise ValueError("Dados muito longos para o envio.")
     return ticket
 
@@ -216,7 +217,7 @@ def webhook_url(channel):
         raise DeliveryError("Webhook da categoria não configurado corretamente.")
     return urlunsplit((p.scheme,p.netloc,p.path,"wait=true",""))
 
-def send_pdf(config,actor,ticket,pdf,opener=urlopen):
+def send_pdf(config,actor,ticket,pdf,opener=urlopen,*,repo=None):
     channel,title,details=verify_ticket(config,actor,ticket,pdf)
     if channel in ("AEROMEDICO","SOCORRISTA","GAM"):
         raise PermissionError("Use a publicação vinculada à formação concluída.")
@@ -233,17 +234,40 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen):
         +pdf+f"\r\n--{boundary}--\r\n".encode()
     )
     req=Request(url,data=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
+    # A persisted reservation prevents parallel clicks and replays of a signed PDF ticket.
+    # Never retry automatically if Discord may have received the original request.
+    signed=unseal(config,ticket,"pdf_ticket")
+    claim=signed.get("emission") or hashlib.sha256((actor["discord_id"]+":"+hashlib.sha256(pdf).hexdigest()).encode()).hexdigest()
+    from rh_availability import document_keys
+    keys=document_keys(signed["key"],signed["second"],details)
+    def delivery(action,mid=None):
+        return repo._request("rpc/hp_documentos_publicacao_v1",payload={"p_func":actor["discord_id"],"p_emissao":claim,"p_acao":action,"p_mensagem":mid,"p_chaves":keys if action=="reservar" else []}) if repo is not None else None
+    if repo is not None:
+        state=delivery("reservar")
+        if state=="publicado":return {"ok":True,"message":"PDF já publicado no Discord."}
+        if state!="reservado":return {"ok":False,"uncertain":True,"message":"Envio em andamento ou não confirmado. Confira o canal com a Direção antes de qualquer novo envio."}
     try:
         with opener(req,timeout=18) as response:
             result=json.loads(response.read())
-        if not result.get("id") or not components_acknowledged(result,payload["attachments"]):
-            raise DeliveryError("O Discord não confirmou o anexo. Verifique o canal antes de reenviar.")
+        mid=str(result.get("id",""))
+        if not re.fullmatch(r"[0-9]{17,20}",mid) or not components_acknowledged(result,payload["attachments"]):
+            raise DeliveryError("O Discord não confirmou o anexo.")
+        if repo is not None and delivery("confirmar",mid)!="publicado":
+            raise DeliveryError("Registro de entrega não confirmado.")
         return {"ok":True,"message":"PDF enviado ao Discord."}
     except HTTPError as e:
-        if e.code==429:raise DeliveryError("O Discord está limitando os envios. Aguarde antes de tentar novamente.") from None
-        raise DeliveryError("O Discord recusou o envio. Verifique as configurações.") from None
-    except (URLError,OSError,ValueError):
-        raise DeliveryError("O envio não foi confirmado. Verifique o canal antes de reenviar.") from None
+        # A definite API rejection can be retried; a server/network failure cannot.
+        if e.code in (400,401,403,404,413,429):
+            if repo is not None:delivery("recusado")
+            return {"ok":False,"retryable":True,"message":"O Discord recusou o envio. Confira as configurações e tente novamente."}
+    except Exception:
+        # For any failure after reservation, leave the document protected if even
+        # recording the uncertain outcome fails.
+        pass
+    if repo is not None:
+        try:delivery("incerto")
+        except Exception:pass
+    return {"ok":False,"uncertain":True,"message":"O envio não foi confirmado. Confira o canal com a Direção; o reenvio automático está bloqueado."}
 
 
 def send_training_failure(actor,key,values,opener=urlopen):

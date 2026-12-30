@@ -49,6 +49,11 @@ class SupabaseRepository:
         try:
             with self.opener(req,timeout=15) as response:return json.loads(response.read())
         except HTTPError as exc:
+            if exc.code==403:
+                try:detail=json.loads(exc.read(8192))
+                except (ValueError,OSError,AttributeError):detail={}
+                if isinstance(detail,dict) and detail.get("code")=="42501" and str(detail.get("message","")).startswith("HP_DISPONIBILIDADE:"):
+                    raise PermissionError("Serviço temporariamente bloqueado pela Direção.") from None
             if resource in ("rpc/hp_rh_solicitar_curso","rpc/hp_rh_analisar_curso","rpc/hp_rh_responder_curso") and exc.code==400:
                 try:
                     detail=json.loads(exc.read(8192))

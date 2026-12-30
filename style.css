@@ -2080,3 +2080,17 @@ body::before { opacity: .025; }
 .hp-surgery-history{margin-bottom:0}
 @media(max-width:600px){.hp-surgery-authorization .patient-modal-header,.hp-surgery-authorization .patient-form{padding:14px}.hp-surgery-authorization .patient-fields{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:9px}.hp-surgery-authorization .patient-field{min-width:0}.hp-surgery-authorization .patient-field input,.hp-surgery-authorization .patient-field select{width:100%;min-width:0}}
 @media(max-width:350px){.hp-surgery-authorization .patient-fields{grid-template-columns:1fr}}
+
+/* The authorization query is a catalog card, never a priced item. */
+.hp-surgery-lookup-card { width:100%; text-align:left; cursor:pointer; color:var(--text); }
+.hp-surgery-lookup-card[hidden] { display:none!important; }
+.hp-surgery-lookup-icon { display:flex; align-items:center; flex:none; color:var(--accent); }
+.hp-surgery-lookup-icon .category-icon {width:24px;height:24px}
+.hp-patient-delivery {display:flex;flex-direction:column;align-items:stretch;gap:8px;margin-top:16px}
+.hp-patient-delivery .patient-cancel-btn {text-align:center;text-decoration:none}
+.hp-availability-locked {display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:default;}
+.hp-availability-lock {display:inline-flex;flex:none;margin-left:auto;color:var(--text);}
+.hp-availability-lock .category-icon {width:20px;height:20px}
+.hp-availability-locked-category .category-toggle::after {display:none!important}
+.hp-availability-admin-row {padding:10px 0;border-bottom:1px solid var(--border)}
+.hp-availability-children {padding-left:12px;margin-left:4px;border-left:1px solid var(--border)}
