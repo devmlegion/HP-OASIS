@@ -187,7 +187,7 @@ def components_acknowledged(result,attachments):
     if [a["filename"] for a in received]!=[a["filename"] for a in attachments]:return False
     return all(not re.fullmatch(r"[0-9]{17,20}",str(expected.get("id",""))) or str(expected["id"])==actual["id"] for expected,actual in zip(attachments,received))
 
-def make_ticket(config,actor,key,second,pdf,values,issued,*,prontuario=False):
+def make_ticket(config,actor,key,second,pdf,values,issued,*,prontuario=False,documento_id=None,atendimento_id=None):
     _,title=route(key,second)
     if not pdf.startswith(b"%PDF-") or len(pdf)>MAX_PDF_BYTES:
         raise ValueError("Documento excede o limite de envio.")
@@ -195,7 +195,16 @@ def make_ticket(config,actor,key,second,pdf,values,issued,*,prontuario=False):
     if key=="birth" and not second:details["tipo_parto"]=values["tipo_parto"]
     if prontuario and not second and key in {"adoption","weapons","apprentice","birth"}:details["prontuario"]=True
     message_content(title,details,issued,key in TRAINING)
-    ticket=seal(config,{"purpose":"pdf_ticket","expires":actor["expires"],"discord_id":actor["discord_id"],"key":key,"second":second,"emission":secrets.token_hex(32),"sha256":hashlib.sha256(pdf).hexdigest(),"details":details})
+    payload={"purpose":"pdf_ticket","expires":actor["expires"],"discord_id":actor["discord_id"],"key":key,"second":second,"emission":secrets.token_hex(32),"sha256":hashlib.sha256(pdf).hexdigest(),"details":details}
+    if documento_id is not None:
+        from uuid import UUID
+        try: payload["documento_id"]=str(UUID(documento_id))
+        except (ValueError,TypeError,AttributeError):raise ValueError("Identificador do documento inválido.") from None
+    if atendimento_id is not None:
+        from uuid import UUID
+        try: payload["atendimento_id"]=str(UUID(atendimento_id))
+        except (ValueError,TypeError,AttributeError):raise ValueError("Identificador do atendimento inválido.") from None
+    ticket=seal(config,payload)
     if len(ticket)>4096:raise ValueError("Dados muito longos para o envio.")
     return ticket
 
@@ -221,6 +230,10 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen,*,repo=None):
     channel,title,details=verify_ticket(config,actor,ticket,pdf)
     if channel in ("AEROMEDICO","SOCORRISTA","GAM"):
         raise PermissionError("Use a publicação vinculada à formação concluída.")
+    from rh_patient_grouped import ENABLED as grouped_enabled
+    if grouped_enabled:
+        from rh_patient_grouped_delivery import publish
+        return publish(actor,unseal(config,ticket,"pdf_ticket"),pdf,repo)
     url=components_url(webhook_url(channel))
     boundary="hp_"+secrets.token_hex(18)
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
@@ -240,7 +253,14 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen,*,repo=None):
     claim=signed.get("emission") or hashlib.sha256((actor["discord_id"]+":"+hashlib.sha256(pdf).hexdigest()).encode()).hexdigest()
     from rh_availability import document_keys
     keys=document_keys(signed["key"],signed["second"],details)
-    def delivery(action,mid=None):
+    is_birth=signed["key"]=="birth" and signed["second"] is False
+    if is_birth and (repo is None or not signed.get("documento_id")):
+        raise ValueError("Publicação original sem vínculo confirmado. Consulte a Direção; não gere outro laudo.")
+    def delivery(action,mid=None,channel_id=None):
+        if is_birth:
+            return repo._request("rpc/hp_birth_publicacao_v2",payload={
+                "p_func":actor["discord_id"],"p_documento":signed["documento_id"],"p_acao":action,
+                "p_mensagem":mid,"p_canal":channel_id,"p_chaves":keys if action=="reservar" else []})
         return repo._request("rpc/hp_documentos_publicacao_v1",payload={"p_func":actor["discord_id"],"p_emissao":claim,"p_acao":action,"p_mensagem":mid,"p_chaves":keys if action=="reservar" else []}) if repo is not None else None
     if repo is not None:
         state=delivery("reservar")
@@ -252,7 +272,10 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen,*,repo=None):
         mid=str(result.get("id",""))
         if not re.fullmatch(r"[0-9]{17,20}",mid) or not components_acknowledged(result,payload["attachments"]):
             raise DeliveryError("O Discord não confirmou o anexo.")
-        if repo is not None and delivery("confirmar",mid)!="publicado":
+        channel_id=str(result.get("channel_id","")) if is_birth else None
+        if is_birth and not re.fullmatch(r"[0-9]{17,20}",channel_id):
+            raise DeliveryError("O Discord não confirmou o canal da publicação.")
+        if repo is not None and delivery("confirmar",mid,channel_id)!="publicado":
             raise DeliveryError("Registro de entrega não confirmado.")
         return {"ok":True,"message":"PDF enviado ao Discord."}
     except HTTPError as e:

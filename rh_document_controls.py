@@ -21,7 +21,7 @@ READ_TYPES = {"Psicólogo": {"adoption", "weapons", "apprentice"},
 WRITE_TYPES = {"Psicólogo": {"adoption", "weapons", "apprentice"},
                "Obstetra": {"birth"}}
 RECORD_TYPES = {"adoption", "weapons", "apprentice", "birth"}
-REQUIRED_RECORDS = RECORD_TYPES - {"birth"}
+REQUIRED_RECORDS = RECORD_TYPES.copy()
 REPRINT_TYPES = {"adoption", "apprentice", "birth", "vaccination"}
 ARCHIVE_NOTICE = "Laudo inserido nos Documentos/Prontuários do HPSUL"
 

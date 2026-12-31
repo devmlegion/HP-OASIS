@@ -2094,3 +2094,221 @@ body::before { opacity: .025; }
 .hp-availability-locked-category .category-toggle::after {display:none!important}
 .hp-availability-admin-row {padding:10px 0;border-bottom:1px solid var(--border)}
 .hp-availability-children {padding-left:12px;margin-left:4px;border-left:1px solid var(--border)}
+
+/* Central Operacional — identidade aprovada. Somente a interface do catálogo. */
+body { padding: 0 clamp(10px,2vw,28px) 78px; }
+body::before { inset: 10% 7.5%; background-size: contain; }
+.container { max-width: 1500px; }
+.central-header { position: sticky; top: 0; z-index: 110; padding: 8px 0 12px; background: var(--bg); }
+.central-identity { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 57px; padding: 2px 4px 9px; }
+.central-brand { position: relative; width: clamp(110px,15vw,168px); flex: 0 0 auto; aspect-ratio: 1397 / 562; }
+.central-brand .central-logo-animated { position: absolute; display: block; width: 114.285714%; max-width: none; height: auto; left: -7.142857%; top: -7.092199%; }
+.central-brand .central-logo-still { display: none; width: 100%; height: auto; }
+.central-aero-frame { display: block; position: absolute; left: -5.8274159%; top: -3.9160085%; width: 109.9143463%; aspect-ratio: 1247 / 474; overflow: hidden; }
+.central-aero-frame img { position: absolute; top: -20.25316456%; left: 0; width: 100%; max-width: none; }
+.central-user { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.central-user>svg { width: 25px; height: 25px; flex: none; color: var(--accent); }
+.central-user-copy { display: grid; gap: 3px; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
+.central-user-copy strong { font-size: 14px; }
+.central-user-copy small { color: var(--muted); font-size: 12px; }
+.central-header .total-panel { position: static; inset: auto; transform: none; width: 100%; max-width: none; min-height: 0; display: block; padding: 14px 20px 10px; border-radius: 16px; }
+.central-total-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.central-header .total-center { padding: 0; width: auto; max-width: none; min-width: 0; margin: 0; text-align: left; flex: 1; }
+.central-header .total-label { font-size: 11px; line-height: 1.3; letter-spacing: .5px; white-space: normal; }
+.central-header #total { font-size: clamp(24px,3.4vw,36px); margin-top: 4px; white-space: normal; overflow-wrap: anywhere; line-height: 1.15; }
+.central-header .header-tools { position: static; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; flex: none; }
+.central-header .header-action { position: static; inset: auto; display: grid; place-items: center; width: 42px; height: 42px; min-height: 42px; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--muted); transition: color .16s, opacity .16s; }
+.central-header .header-action>svg { width: 23px; height: 23px; transition: transform .16s, filter .16s; }
+.central-header .header-action>span { display: none; }
+.central-header .header-action:hover { background: transparent; color: var(--accent); box-shadow: none; }
+.central-header .header-action:hover>svg { transform: translateY(-2px); filter: drop-shadow(0 0 5px currentColor); }
+.central-header .header-action:active>svg { transform: scale(.88); }
+.central-header .header-action.repasse-btn { color: #42bc80; }
+:root[data-theme="light"] .central-header .header-action.repasse-btn { color: #18764b; }
+.central-header .repasse-btn:hover { color: #48d995; background: transparent; }
+:root[data-theme="light"] .central-header .repasse-btn:hover { color: #197e4f; }
+.central-header .theme-icon-moon { display: none; }
+:root[data-theme="light"] .central-header .theme-icon-sun { display: none; }
+:root[data-theme="light"] .central-header .theme-icon-moon { display: block; }
+.central-header .institutional-notice { margin: 10px 0 0; max-width: none; border-top: 1px solid var(--border); padding: 8px 0 0; justify-content: center; font-size: 11px; }
+.central-header .header-action:focus-visible, .central-categories button:focus-visible, .category-workspace button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#catalog.app-layout { display: block; position: relative; z-index: 0; isolation: isolate; max-width: none; margin: 0; padding-top: 10px; }
+#catalog [hidden] { display: none !important; }
+#catalog .central-categories { position: static; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; width: 100%; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: visible; }
+#catalog .central-categories .category-nav-item { position: relative; min-width: 0; min-height: 98px; width: 100%; padding: 17px 18px; gap: 14px; border: 1px solid var(--border); border-radius: 16px; }
+#catalog .category-nav-name { font-size: 15px; font-weight: 750; }
+#catalog .category-nav-meta { font-size: 11px; }
+#catalog .category-nav-icon, #catalog .specialty-card-icon { background: transparent; color: var(--accent); width: 38px; height: 38px; flex: 0 0 38px; }
+#catalog .category-nav-icon .category-icon { width: 29px; height: 29px; }
+#catalog .category-nav-arrow { display: none; }
+@media(min-width:601px) { .central-categories>.category-nav-item:last-child:nth-child(3n + 1) { grid-column: 1 / -1; } }
+#catalog .category-workspace { width: 100%; min-height: 0; padding: clamp(13px,2vw,24px); border-radius: 16px; }
+.central-back-row { display:flex; align-items:center; justify-content:space-between; margin-bottom: 13px; min-height: 26px; }
+.central-back-row .workspace-back { margin: 0; font-size: 12px; padding: 6px 0; }
+#catalog .workspace-heading { margin-bottom: 14px; padding-bottom: 12px; }
+#catalog .workspace-heading h1 { font-size: clamp(20px,2.5vw,27px); }
+#catalog .specialty-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+#catalog .specialty-card { min-height: 92px; position: relative; border-radius: 13px; }
+#catalog .specialty-card-copy strong { font-size: 14px; }
+#catalog .specialty-card-copy small { font-size: 11px; }
+#catalog .specialty-card:not(button) { cursor: default; }
+#catalog .services-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; --service-columns: minmax(0,1.6fr) minmax(0,.85fr) minmax(112px,.6fr) minmax(0,.85fr); }
+#catalog .central-service-head, #catalog .central-item { display: grid; grid-template-columns: var(--service-columns); gap: 14px; align-items: center; padding: 12px 16px; }
+#catalog .central-service-head { color: var(--muted); font-size: 11px; font-weight: 700; padding-top: 3px; padding-bottom: 3px; }
+#catalog .central-service-head>:nth-child(3) { text-align: center; }
+#catalog .central-service-head>:last-child { text-align: right; }
+#catalog .services-grid .service { min-height: 59px; border-radius: 12px; margin: 0; }
+#catalog .central-item .service-name { overflow-wrap: anywhere; font-size: 14px; }
+#catalog .central-item .service-price { margin: 0; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+#catalog .central-item .service-price span { display: none; }
+#catalog .central-item .service-subtotal { margin: 0; text-align: right; font-size: 13px; overflow-wrap: anywhere; }
+#catalog .central-item .service-subtotal>span { display: none; }
+#catalog .central-item .quantity-control { display: grid; grid-template-columns: 32px 44px 32px; justify-content: center; justify-items: center; align-items: center; gap: 2px; min-width: 0; }
+#catalog .central-item .quantity-control [data-action="decrease"] { grid-column: 1; grid-row: 1; }
+#catalog .central-item .quantity-control .quantity { grid-column: 2; grid-row: 1; }
+#catalog .central-item .quantity-control [data-action="increase"] { grid-column: 3; grid-row: 1; }
+#catalog .central-item .quantity-control button { background: transparent; border: 0; border-radius: 0; box-shadow: none; width: 32px; height: 36px; flex: 0 0 32px; display: grid; place-items: center; font-size: 23px; line-height: 1; color: var(--accent); transition: color .15s, transform .15s, filter .15s; }
+#catalog .central-item .quantity-control button:hover { color: #65aaff; transform: scale(1.13); filter: drop-shadow(0 0 4px #65aaff80); background: transparent; }
+#catalog .central-item .quantity-control button:active { transform: scale(.87); }
+#catalog .central-item .quantity-control .quantity { min-width: 0; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#catalog .services-grid>.hp-surgery-lookup-card { padding: 12px 16px; }
+#catalog .services-grid>.hp-availability-locked { padding: 12px 16px; }
+/* Glass Fusion: only real interactive menus, no continuous motion. */
+#catalog .category-nav-item, #catalog .specialty-card, #catalog .hp-surgery-lookup-card {
+  background: linear-gradient(145deg,var(--surface-light),var(--surface));
+  box-shadow: inset 0 1px 0 #ffffff10, 0 4px 12px var(--shadow);
+  overflow: hidden;
+}
+#catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card) {
+  position: relative; isolation: isolate; touch-action: manipulation;
+  transition: transform .22s cubic-bezier(.2,.8,.2,1), border-color .22s ease, box-shadow .22s ease, background-color .22s ease;
+}
+/* The surface reflection travels OVER the glass, but below pointer interactions. */
+#catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card)::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(115deg,transparent 20%,#a6daff18 36%,#d6f0ff4a 49%,#83c5ff1a 62%,transparent 79%);
+  transform: translateX(-115%); opacity: 0;
+}
+#catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card) :is(.category-nav-icon,.specialty-card-icon,.hp-surgery-lookup-icon) {
+  transition: color .2s ease, filter .2s ease;
+}
+@media(any-hover:hover) {
+  #catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card):not(:disabled):not(.hp-availability-locked):hover {
+    transform: translateY(-4px); border-color: #609ddd;
+    background: linear-gradient(140deg,#4381bf24,var(--surface-light) 48%,var(--surface));
+    box-shadow: inset 0 1px 1px #c2e3ff40,inset 0 0 18px #5faafa16,0 0 0 1px #61aaff20,0 8px 22px #2975bd42;
+  }
+  #catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card):not(:disabled):not(.hp-availability-locked):hover::after {
+    animation: centralShine .85s ease-out 1;
+  }
+  #catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card):not(:disabled):hover :is(.category-nav-icon,.specialty-card-icon,.hp-surgery-lookup-icon) {
+    color: #82c3ff; filter: drop-shadow(0 0 5px #65aaffc0);
+  }
+}
+@keyframes centralShine {
+  0% { transform: translateX(-115%);opacity:0 }
+  25%,65% { opacity:1 }
+  100% { transform: translateX(115%);opacity:0 }
+}
+#catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card):not(:disabled):not(.hp-availability-locked):active {
+  transform: translateY(0) scale(.975); border-color: #82baff;
+  background: linear-gradient(140deg,#4381bf38,var(--surface-light));
+  box-shadow: inset 0 2px 9px #06162944,inset 0 0 16px #66baff2b,0 0 12px #4389cc36;
+  transition-duration: .09s;
+}
+@media(any-hover:none) {
+  #catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card):not(:disabled):not(.hp-availability-locked):active::after {
+    opacity: .6; transform: translateX(0);
+  }
+}
+#catalog .hp-availability-locked { transform: none!important; animation: none!important; transition: none!important; cursor: default; }
+#catalog .hp-availability-locked:hover { border-color: var(--border); box-shadow: inset 0 1px 0 #ffffff0a,0 4px 12px var(--shadow); }
+#catalog .hp-availability-locked>.service-name { overflow-wrap: anywhere; }
+#catalog .hp-availability-lock { color: var(--accent); }
+.company-footer { position: fixed; left: 50%; transform: translateX(-50%); bottom: 8px; width: calc(100% - clamp(20px,4vw,56px)); height: 58px; min-height: 0; padding: 0; overflow: hidden; border-radius: 13px; }
+ .company-footer .footer-brand { position: relative; width: min(100%,400px); height: 100%; display: grid; grid-template-columns: minmax(0,1fr) max-content minmax(0,1fr); place-items: center; gap: 12px; padding: 0 12px; }
+.company-footer .footer-logo { position: relative; inset: auto; width: min(100%,106px); height: auto; aspect-ratio: 1397 / 562; opacity: .35; margin: 0; padding: 0; background: transparent; border: 0; }
+.company-footer .footer-logo img { display: block; width: 100%; height: auto; object-fit: contain; }
+.company-footer .footer-logo-aero { overflow: visible; }
+.company-footer .footer-logo-aero .central-aero-frame { display: block; }
+.company-footer .footer-logo-aero .central-aero-frame img { position: absolute; top: -20.25316456%; max-height: none; max-width: none; }
+.company-footer .footer-name { position: relative; color: var(--text); font-size: 14px; text-align: center; line-height: 1.2; letter-spacing: .3px; }
+.company-footer .footer-name span { font-size: 10px; margin-top: 3px; letter-spacing: .3px; color: var(--text); font-weight: 550; }
+@media(max-width:600px) {
+  body { padding: 0 10px 68px; }
+  .central-header { padding-top: 5px; padding-bottom: 10px; }
+  .central-identity { min-height: 50px; gap: 9px; padding-bottom: 6px; }
+  .central-user { gap: 6px; }
+  .central-user>svg { width: 21px; height: 21px; }
+  .central-user-copy strong { font-size: 12px; }
+  .central-user-copy small { font-size: 10px; }
+  .central-header .total-panel { padding: 10px 11px 8px; border-radius: 13px; }
+  .central-header .total-label { font-size: 9px; letter-spacing: .15px; }
+  .central-header #total { font-size: clamp(19px,5vw,27px); }
+  .central-total-row { gap: 5px; }
+  .central-header .header-tools { gap: 1px; }
+  .central-header .header-action { width: 35px; height: 40px; min-height: 40px; }
+  .central-header .header-action>svg { width: 21px; height: 21px; }
+  .central-header .institutional-notice { font-size: 9px; margin-top: 7px; padding-top: 6px; }
+  #catalog .central-categories { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+  #catalog .central-categories .category-nav-item { min-height: 94px; padding: 12px; flex-direction: column; align-items: flex-start; gap: 7px; border-radius: 13px; }
+  #catalog .category-nav-icon { width: 26px; height: 26px; flex: 0 0 26px; }
+  #catalog .category-nav-icon .category-icon { width: 24px; height: 24px; }
+  #catalog .category-nav-name { font-size: 13px; }
+  #catalog .category-nav-meta { font-size: 10px; }
+  #catalog .category-nav-item>.rh-notice-badge { position: absolute; top: 10px; right: 10px; }
+  #catalog .central-categories .hp-availability-locked { flex-direction: row; align-items: center; }
+  #catalog .category-workspace { padding: 12px 9px; }
+  #catalog .specialty-grid { gap: 8px; }
+  #catalog .specialty-card { flex-wrap: wrap; align-content: center; align-items: center; gap: 6px; min-height: 94px; padding: 10px; }
+  #catalog .specialty-card-icon { width: 25px; height: 25px; flex: 0 0 25px; }
+  #catalog .specialty-card-copy { flex: 1 0 100%; }
+  #catalog .specialty-card-copy strong { font-size: 12px; }
+  #catalog .specialty-card-copy small { font-size: 9px; }
+  #catalog .specialty-card-arrow { display: none; }
+  #catalog .specialty-card .rh-notice-badge { position: absolute; right: 8px; top: 8px; }
+  #catalog .specialty-card.hp-availability-locked { flex-wrap: nowrap; }
+  #catalog .central-service-head { display: none; }
+  #catalog .central-item { grid-template-columns: minmax(0,1fr) minmax(108px,auto); grid-template-areas: "name qty" "price subtotal"; column-gap: 6px; row-gap: 1px; padding: 7px 10px; }
+  #catalog .central-item .service-name { grid-area: name; font-size: 13px; }
+  #catalog .central-item .service-price { grid-area: price; font-size: 11px; }
+  #catalog .central-item .service-price span { display: inline; font-size: 9px; }
+  #catalog .central-item .quantity-control { grid-area: qty; grid-template-columns: 30px 44px 30px; justify-content: end; }
+  #catalog .central-item .quantity-control button { height: 32px; width: 30px; flex-basis: 30px; }
+  #catalog .central-item .service-subtotal { grid-area: subtotal; font-size: 11px; }
+  #catalog .central-item .service-subtotal>span { display: inline; font-size: 9px; }
+  .company-footer { width: calc(100% - 20px); bottom: 6px; height: 49px; }
+  .company-footer .footer-brand { width: min(100%,340px); gap: 7px; padding: 0 8px; }
+  .company-footer .footer-logo { width: min(100%,84px); }
+  .company-footer .footer-name { font-size: 12px; }
+  .company-footer .footer-name span { font-size: 9px; }
+}
+@media(max-width:360px) { .central-header .header-action { width: 31px; } }
+@media(prefers-reduced-motion:reduce) {
+  .central-brand .central-logo-animated { display: none; }
+  .central-brand .central-logo-still { display: block; }
+  #catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card):not(:disabled):is(:hover,:active) { transform: none; }
+  #catalog :is(button.category-nav-item,button.specialty-card,button.hp-surgery-lookup-card)::after { animation: none!important; opacity: 0!important; }
+  .central-header .header-action:hover>svg, #catalog .central-item .quantity-control button:hover { transform: none; }
+}
+
+/* Documento hospitalar: botões iguais em qualquer tela, download discreto. */
+#patientForm > .patient-form-actions,
+[data-clinical-form] > .patient-form-actions {
+  display:flex;flex-direction:row;gap:10px;align-items:stretch;
+}
+#patientForm > .patient-form-actions > button,
+[data-clinical-form] > .patient-form-actions > button {
+  flex:1 1 0;min-width:0;width:auto;min-height:44px;white-space:normal;
+  overflow-wrap:anywhere;box-sizing:border-box;
+}
+#patientForm > .patient-form-actions > button[hidden] {display:none!important;}
+.hp-patient-delivery .hp-patient-download {
+  display:inline-flex;align-self:center;align-items:center;justify-content:center;
+  width:auto;max-width:100%;min-height:36px;padding:4px 12px;
+  color:var(--accent);font-size:13px;font-weight:700;text-decoration:underline;
+  border-radius:6px;
+}
+.hp-patient-delivery .hp-patient-download:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+
+/* Patient topic management: use the same responsive modal family. */

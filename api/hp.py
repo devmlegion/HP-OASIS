@@ -20,7 +20,7 @@ from rh_identity import synchronize as rh_synchronize, public_identity as rh_pub
 from rh_absences import absence_action
 from rh_courses import courses_action
 from rh_document_controls import (reprint_action,records_action,require_manager,clinical_reprint,
-                                  note_fields,register_record,RECORD_TYPES,REQUIRED_RECORDS,ARCHIVE_NOTICE)
+                                  note_fields,register_record,identifier,RECORD_TYPES,REQUIRED_RECORDS,ARCHIVE_NOTICE)
 from rh_specializations import refresh_permissions, SPECIALIZATION_FIELDS
 from rh_clinical_protocols import protocol_action, issue_protocol, REQUIRED_PROTOCOL, verify_prenatal_history, verify_care_history, protocol_scope, patient_profile
 from rh_records import record_action,staff_board
@@ -113,6 +113,8 @@ def panel_script(source,access,signature_roles=(),rh_direction=False,discord_id=
         header+="const HP_SIGNATURE_OPTIONS = "+json.dumps(signature_options({"access":access,"signature_roles":roles}),ensure_ascii=False)+";\n"
     header+="const HP_COURSES = "+json.dumps(courses,ensure_ascii=False)+";\n"
     header+="const HP_RH_DIRECTION = "+json.dumps(bool(rh_direction or set(roles)&{"director","directress"}))+";\n"
+    from rh_patient_grouped_migration import MIGRATION_ENABLED
+    header+="const HP_GROUPED_MIGRATION_AVAILABLE = "+json.dumps(bool(MIGRATION_ENABLED and os.environ.get("HP_GROUPED_MIGRATION")=="1" and not homologacao() and access=="admin" and set(roles)&{"director","directress"}))+";\n"
     return header+source
 
 class handler(BaseHTTPRequestHandler):
@@ -258,6 +260,10 @@ class handler(BaseHTTPRequestHandler):
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
+                if str(payload.get("action","")).startswith("patient_grouped_migration_"):
+                    from rh_patient_grouped_migration import migration_action
+                    if homologacao():raise PermissionError("Migracao bloqueada na homologação.")
+                    return self.json(200,migration_action(payload,actor))
                 if payload.get("action") in ("availability_list","availability_set"):
                     if homologacao() and payload["action"]=="availability_set":raise PermissionError("Alteração bloqueada na homologação.")
                     return self.json(200,availability.action(payload,actor))
@@ -341,7 +347,7 @@ class handler(BaseHTTPRequestHandler):
                     if document_details(key,values,issued)["patient_id"]!=row["id_paciente"]:raise ValueError("Registro original inconsistente.")
                     # Original authorization is preserved, not re-selected by the current operator.
                     pdf=render_document(key,values,True,issued=issued,reissued=datetime.now(TZ))
-                    ticket=make_ticket(config,actor,key,True,pdf,values,issued)
+                    ticket=make_ticket(config,actor,key,True,pdf,values,issued,documento_id=identifier(payload["document_id"]))
                 else:
                     needs_protocol=key in REQUIRED_PROTOCOL
                     allowed_payload={"key","second","values","atendimento_id"} if needs_protocol else ({"key","second","values","prontuario"} if key in RECORD_TYPES else {"key","second","values"})
@@ -378,6 +384,16 @@ class handler(BaseHTTPRequestHandler):
                         values={name:value for name,value in values.items() if name in allowed}
                     if key in REQUIRED_RECORDS or key==surgery.PROTOCOL_CODE:
                         values["observacoes"]=ARCHIVE_NOTICE
+                    if key=="birth":
+                        if note is None:
+                            raise ValueError("Informe o laudo interno antes de gerar o documento.")
+                        birth_id=str(values["id_bebe"]).strip()
+                        found=repo._request("rpc/hp_birth_original_existe_v1",payload={
+                            "p_func":actor["discord_id"],"p_paciente":birth_id})
+                        if type(found) is not bool:
+                            raise RepositoryError("Não foi possível verificar o Laudo de Nascimento original.")
+                        if found:
+                            raise ValueError("Laudo de Nascimento já emitido. Solicite segunda via.")
                     pdf=render_document(key,values,False,issued=issued)
                     ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=note is not None or needs_protocol)
                     original=None
@@ -392,8 +408,14 @@ class handler(BaseHTTPRequestHandler):
                             issued=datetime.fromisoformat(receipt["emitido_em"].replace("Z","+00:00")).astimezone(TZ)
                             pdf=render_document(key,values,False,issued=issued)
                             ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=True)
+                        # The immutable protocol/document pair identifies this emission.
+                        ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=True,atendimento_id=identifier(payload["atendimento_id"]))
                     elif note is not None:
-                        register_record(self.current_rh(config),SupabaseRepository(),key,document_details(key,values,issued),issued,note,original)
+                        registered=register_record(self.current_rh(config),SupabaseRepository(),key,document_details(key,values,issued),issued,note,original)
+                        if key=="birth":
+                            try: document_id=identifier(registered.get("documento_id"))
+                            except ValueError: raise RepositoryError("Documento registrado, mas o vínculo da emissão não foi confirmado. Consulte a Direção.") from None
+                            ticket=make_ticket(config,actor,key,False,pdf,values,issued,prontuario=True,documento_id=document_id)
                     elif original is not None:
                         repo.save_emitted_document(original)
                 return self.reply(200,pdf,"application/pdf",extra_headers=[("X-HP-PDF-Ticket",ticket)])

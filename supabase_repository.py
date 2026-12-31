@@ -111,6 +111,14 @@ class SupabaseRepository:
                     if detail.get("code")=="P0001" and detail.get("message") in messages:
                         raise RepositoryError(messages[detail["message"]]) from None
                 except (ValueError,OSError,AttributeError):pass
+            if resource=="rpc/hp_prontuario_registrar_emissao" and exc.code in (400,409):
+                try:
+                    detail=json.loads(exc.read(8192))
+                    if detail.get("message")=="Laudo de nascimento ja emitido. Solicite segunda via" or (
+                        detail.get("code")=="23505" and "hp_birth_original_paciente_uq_v1" in detail.get("message","")
+                    ):
+                        raise RepositoryError("Laudo de Nascimento já emitido. Solicite segunda via.") from None
+                except (ValueError,OSError,AttributeError):pass
             if resource in ("rpc/hp_psicologia_iniciar_v2","rpc/hp_psicologia_estado_v2","rpc/hp_atendimento_iniciar","rpc/hp_atendimento_emitir","rpc/hp_atendimento_finalizar") and exc.code==400:
                 messages={
                     "Laudo dentro do prazo de validade":"Laudo dentro do prazo de validade. Aguarde o término do prazo para nova avaliação.",
