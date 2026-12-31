@@ -34,8 +34,8 @@ def authorize(config,actor,repo=None):
 def presence_action(config,payload,actor,repo=None):
     uid,expires=identity(actor)
     action=payload.get("action")
-    if action=="notifications_list" and set(payload)<={"action","offset","kind","course"}:
-        return consult(repo or SupabaseRepository(),actor,payload.get("offset",0),kind=payload.get("kind","all"),course=payload.get("course",""))
+    if action=="notifications_list" and set(payload)<={"action","offset","kind","course","group","destination"}:
+        return consult(repo or SupabaseRepository(),actor,payload.get("offset",0),kind=payload.get("kind","all"),course=payload.get("course",""),group=payload.get("group","todos"),destination=payload.get("destination","all"))
     if action=="notifications_ack" and set(payload)=={"action","id"}:
         return acknowledge(repo or SupabaseRepository(),actor,payload["id"])
     if action=="heartbeat" and set(payload)<={"action","notifications","admissions"} and all(payload[k] is True for k in ("notifications","admissions") if k in payload):

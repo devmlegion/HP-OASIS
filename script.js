@@ -151,6 +151,8 @@ const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({
 function rhNoticeCount(kind){
   if(kind==="admission")return hpAdmissionPending+hpProgressionPending;
   if(!hpCourseNotices)return kind==="total"?hpAdmissionPending+hpProgressionPending:0;
+  if(kind==="staff_formacao")return hpCourseNotices.formacao_staff;
+  if(kind==="staff_especializacao")return hpCourseNotices.especializacao_staff;
   return kind==="courses"?hpCourseNotices.total:kind==="student"?hpCourseNotices.aluno:kind==="staff"?hpCourseNotices.instrutor+hpCourseNotices.direcao:hpCourseNotices.aluno+hpAdmissionPending+hpProgressionPending;
 }
 function rhNoticeBadge(kind){
@@ -196,7 +198,7 @@ function rhShowNoticeToast(){
   hpNoticeToastTimer=setTimeout(()=>{toast.hidden=true;},10000);
 }
 function rhApplyNoticeSummary(data,version){
-  if(!data||version<hpNoticeApplied||!Array.isArray(data.notificacoes)||!["total","aluno","instrutor","direcao"].every(k=>Number.isSafeInteger(data[k])&&data[k]>=0))return;
+  if(!data||version<hpNoticeApplied||!Array.isArray(data.notificacoes)||!["total","aluno","instrutor","direcao","formacao_staff","especializacao_staff"].every(k=>Number.isSafeInteger(data[k])&&data[k]>=0)||data.formacao_staff+data.especializacao_staff!==data.instrutor+data.direcao||data.total!==data.aluno+data.instrutor+data.direcao)return;
   hpNoticeApplied=version;
   const first=hpCourseNotices===null;
   const rows=data.notificacoes,latest=Math.max(0,...rows.map(r=>Date.parse(r.registrado_em)||0));
@@ -1821,7 +1823,7 @@ if (location.pathname === "/painel") {
 function rhAbsenceCard(){
   return `<button type="button" class="specialty-card rh-service-card" data-rh-open="absence"><span class="specialty-card-icon">${categoryIcon("calendar")}</span><span class="specialty-card-copy"><strong>Informar ausência</strong><small>Registrar ou consultar ausências</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
 }
-function rhInstructorCard(specialization=false){return `<button type="button" class="specialty-card rh-service-card" data-rh-open="instructor" data-rh-group="${specialization?"especializacao":"formacao"}" data-rh-instructor-entry ${(specialization?hpDocumentPerms.especializacoes_gestao?.length:hpDocumentPerms.instrutor_cursos?.length||hpDocumentPerms.acompanhar_cursos)?"":"hidden"}><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>${specialization?"Solicitações de especializações":"Solicitações de cursos"}</strong><small data-rh-instructor-label>${specialization?"Apenas especialistas":hpDocumentPerms.acompanhar_cursos?"Instrutores e Direção":"Instrutores"}</small></span>${specialization&&(hpCourses.length||hpCourseDirection)?"":rhNoticeBadge("staff")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`; }
+function rhInstructorCard(specialization=false){return `<button type="button" class="specialty-card rh-service-card" data-rh-open="instructor" data-rh-group="${specialization?"especializacao":"formacao"}" data-rh-instructor-entry ${(specialization?hpDocumentPerms.especializacoes_gestao?.length:hpDocumentPerms.instrutor_cursos?.length||hpDocumentPerms.acompanhar_cursos)?"":"hidden"}><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>${specialization?"Solicitações de especializações":"Solicitações de cursos"}</strong><small data-rh-instructor-label>${specialization?"Apenas especialistas":hpDocumentPerms.acompanhar_cursos?"Instrutores e Direção":"Instrutores"}</small></span>${rhNoticeBadge(specialization?"staff_especializacao":"staff_formacao")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`; }
 function rhHabilitationCard(){
   return `<button type="button" class="specialty-card rh-service-card" data-rh-open="habilitation" data-rh-habilitation-entry hidden><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>Habilitações institucionais</strong><small>Reconhecimento inicial da Direção</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
 }
@@ -1945,33 +1947,49 @@ async function rhLoadPermissions(){
 // Employee training requests (separate from existing certificate generation).
 (() => {
   const overlay=document.createElement("div");overlay.className="finance-overlay rh-course-overlay";overlay.hidden=true;
-  overlay.innerHTML='<section class="finance-modal rh-modal" role="dialog" aria-modal="true" aria-labelledby="rh-course-title"><header class="finance-header"><div><h2 id="rh-course-title">🎓 Solicitar cursos</h2><p class="rh-course-identity"></p></div><button type="button" class="summary-close" data-rhc-action="close" aria-label="Fechar">×</button></header><div class="finance-body rh-course-body-wrap"><details class="rh-notice-inbox"><summary>Notificações de cursos <span class="rh-notice-badge" data-rh-notice-count="courses" hidden></span></summary><div class="rh-notice-list"></div></details><div class="rh-course-body"></div></div><div class="finance-status rh-course-status" role="status"></div></section>';
+  overlay.innerHTML='<section class="finance-modal rh-modal" role="dialog" aria-modal="true" aria-labelledby="rh-course-title"><header class="finance-header"><div><h2 id="rh-course-title">🎓 Solicitar cursos</h2><p class="rh-course-identity"></p></div><button type="button" class="summary-close" data-rhc-action="close" aria-label="Fechar">×</button></header><div class="finance-body rh-course-body-wrap"><details class="rh-notice-inbox"><summary><span data-rh-notice-label>Notificações de cursos</span> <span class="rh-notice-badge" data-rh-notice-count="student" hidden></span></summary><div class="rh-notice-list"></div></details><div class="rh-course-body"></div></div><div class="finance-status rh-course-status" role="status"></div></section>';
   document.body.append(overlay);
   const body=overlay.querySelector(".rh-course-body"),status=overlay.querySelector(".rh-course-status"),identity=overlay.querySelector(".rh-course-identity");
   const esc=escapeHTML;
   let busy=false,opener=null,offset=0,next=null,operation=null,mode="employee",courseFilter="",today="",targetId=null,courseGroup="formacao",pageTrail=[];
   const inbox=overlay.querySelector(".rh-notice-inbox"),noticeList=overlay.querySelector(".rh-notice-list");
   let noticePage=0,noticeBusy=false,noticeRevision=0,noticeKind="all",noticeCourse="";
+  function noticeScope(){
+    return mode==="employee"?{group:"todos",destination:"student",badge:"student",label:"Notificações de cursos"}:
+      {group:courseGroup,destination:"staff",badge:"staff_"+courseGroup,label:courseGroup==="especializacao"?"Notificações de especializações":"Notificações de cursos"};
+  }
+  function updateInboxScope(){
+    const scope=noticeScope();
+    inbox.querySelector("[data-rh-notice-label]").textContent=scope.label;
+    inbox.querySelector("[data-rh-notice-count]").dataset.rhNoticeCount=scope.badge;
+    rhUpdateNoticeBadges();
+  }
+  function resetInboxScope(){
+    noticeRevision++;noticePage=0;noticeKind="all";noticeCourse="";
+    updateInboxScope();noticeList.textContent="Consultando notificações…";
+  }
   function renderNotices(d){
     if(!d){noticeList.innerHTML='<p class="finance-muted">Notificações temporariamente indisponíveis.</p>';return;}
-    const filters=`<div class="hp-notice-filters"><label>Tipo<select data-hp-notice-filter="kind"><option value="all">Todas</option><option value="action">Ação necessária</option><option value="info">Comunicados</option></select></label><label>Curso<select data-hp-notice-filter="course"><option value="">Todos os cursos</option>${Object.entries({aeromedico:"Aeromédico",socorrista:"Socorrista",gam:"GAM",psicologia:"Psicologia",obstetricia:"Obstetrícia",pediatria:"Pediatria",cirurgia:"Cirurgia",anestesiologia:"Anestesiologia"}).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></label></div>`;
+    const filters=`<div class="hp-notice-filters"><label>Tipo<select data-hp-notice-filter="kind"><option value="all">Todas</option><option value="action">Ação necessária</option><option value="info">Comunicados</option></select></label><label>Curso<select data-hp-notice-filter="course"><option value="">Todos os cursos</option>${Object.entries({aeromedico:"Aeromédico",socorrista:"Socorrista",gam:"GAM",psicologia:"Psicologia",obstetricia:"Obstetrícia",pediatria:"Pediatria",cirurgia:"Cirurgia",anestesiologia:"Anestesiologia"}).filter(([k])=>mode==="employee"||(specializationIcons[k]?"especializacao":"formacao")===courseGroup).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></label></div>`;
     noticeList.innerHTML=filters+(d.notificacoes.map(n=>`<article class="finance-card rh-notice-row ${n.exige_acao?"hp-notice-action":"hp-notice-info"}"><div class="finance-row"><b>${n.exige_acao?"⚠":"✓"} ${esc(rhNoticeTitle(n))}</b><small class="finance-muted">${esc(fmt(n.registrado_em))}</small></div><p>${esc(n.curso)}</p><p>Aluno: ${esc(n.funcionario_nome)} | ${esc(n.funcionario_id_cidade)}</p>${n.tipo==="curso_reagendamento_aceito"&&n.instrutor_nome?`<small class="finance-muted">Instrutor · ${esc(n.instrutor_nome)}</small>`:rhNoticeAuthorRole(n)==="Aluno"?"":`<small class="finance-muted">${rhNoticeAuthorRole(n)} · ${esc(n.autor_nome)}</small>`}${n.horario_em?`<p>Horário: ${esc(fmt(n.horario_em))}</p>`:""}<div class="finance-actions"><button type="button" class="finance-button ${n.exige_acao?"primary":""}" data-rhn-action="${n.formacao_id?"formacao":"target"}" data-id="${esc(n.formacao_id?n.funcionario_id_cidade:n.solicitacao_id)}" data-destination="${esc(n.destino)}" data-group="${specializationIcons[n.curso_codigo]?"especializacao":"formacao"}">${n.formacao_id?"Ver ficha funcional":n.exige_acao?"Ver solicitação · ação necessária":"Ver solicitação"}</button>${!n.exige_acao?`<button class="finance-button" type="button" data-rhn-action="ack" data-id="${esc(n.id)}">Ciente</button>`:""}</div></article>`).join("")||
       '<p class="finance-muted">Nenhuma notificação nesta página.</p>');
-    noticeList.querySelector('[data-hp-notice-filter=kind]').value=noticeKind;noticeList.querySelector('[data-hp-notice-filter=course]').value=noticeCourse;
     noticeList.innerHTML+=`<div class="finance-actions">${noticePage>0?'<button class="finance-button" type="button" data-rhn-action="previous">Anterior</button>':""}${d.mais?'<button class="finance-button" type="button" data-rhn-action="next">Próxima</button>':""}</div>`;
+    noticeList.querySelector('[data-hp-notice-filter=kind]').value=noticeKind;noticeList.querySelector('[data-hp-notice-filter=course]').value=noticeCourse;
   }
   async function loadNotices(page=0){
     const revision=++noticeRevision;noticePage=page;
-    if(page===0&&noticeKind==="all"&&!noticeCourse){
-      const ok=await rhRefreshNotices();
-      if(revision===noticeRevision&&!overlay.hidden)renderNotices(ok?hpCourseNotices:null);
-    }else{
-      const d=await rhNoticeRequest({action:"notifications_list",offset:page,kind:noticeKind,course:noticeCourse});
+    const scope=noticeScope();
+    try{
+      const d=await rhNoticeRequest({action:"notifications_list",offset:page,kind:noticeKind,course:noticeCourse,group:scope.group,destination:scope.destination});
       if(revision===noticeRevision&&!overlay.hidden)renderNotices(d);
+    }catch(e){
+      if(revision===noticeRevision&&!overlay.hidden)renderNotices(null);
+      throw e;
     }
   }
   document.addEventListener("hp-rh-notifications-updated",()=>{
-    if(!overlay.hidden&&noticePage===0&&noticeKind==="all"&&!noticeCourse)renderNotices(hpCourseNotices);
+    if(!overlay.hidden&&!noticeBusy&&noticePage===0&&noticeKind==="all"&&!noticeCourse)
+      void loadNotices().catch(()=>{});
   });
   async function request(data){
     const r=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
@@ -2130,8 +2148,8 @@ async function rhLoadPermissions(){
     mode=destination==="aluno"?"employee":"instructor";courseFilter="";targetId=target;courseGroup=group;inbox.hidden=false;
     overlay.querySelector("#rh-course-title").textContent=mode==="instructor"?(courseGroup==="especializacao"?"Solicitações de especializações":"🎓 Solicitações de cursos"):"🎓 Solicitar cursos";
     opener=button||document.activeElement;overlay.hidden=false;document.body.classList.add("modal-open");
-    inbox.open=!inbox.hidden&&(showNotices||rhNoticeCount(mode==="employee"?"student":"staff")>0);
-    noticePage=0;noticeKind="all";noticeCourse="";if(!inbox.hidden){if(hpCourseNotices)renderNotices(hpCourseNotices);else noticeList.textContent="Consultando notificações…";rhUpdateNoticeBadges();}
+    resetInboxScope();
+    inbox.open=!inbox.hidden&&(showNotices||rhNoticeCount(noticeScope().badge)>0);
     overlay.querySelector("[data-rhc-action='close']").focus();run(()=>load());
     if(!inbox.hidden)void loadNotices().catch(()=>{});
   }
@@ -2142,11 +2160,12 @@ async function rhLoadPermissions(){
   document.addEventListener("hp-rh-course-target",e=>{if(e.detail?.id&&overlay.hidden)openCourse("instrutor",null,false,e.detail.id);});
   document.addEventListener("hp-rh-notifications-open",e=>{
     if(!overlay.hidden){
-      if(inbox.hidden){
-        if(busy||noticeBusy)return;
-        mode=e.detail.destination==="aluno"?"employee":"instructor";courseGroup="formacao";courseFilter="";targetId=null;inbox.hidden=false;
-        overlay.querySelector("#rh-course-title").textContent=mode==="instructor"?"🎓 Solicitações de cursos":"🎓 Solicitar cursos";
-        run(()=>load());void loadNotices().catch(()=>{});
+      if(busy||noticeBusy)return;
+      const requestedMode=e.detail.destination==="aluno"?"employee":"instructor",requestedGroup=e.detail.group==="especializacao"?"especializacao":"formacao";
+      if(inbox.hidden||mode!==requestedMode||(mode==="instructor"&&courseGroup!==requestedGroup)){
+        mode=requestedMode;courseGroup=requestedGroup;courseFilter="";targetId=null;inbox.hidden=false;
+        overlay.querySelector("#rh-course-title").textContent=mode==="instructor"?(courseGroup==="especializacao"?"Solicitações de especializações":"🎓 Solicitações de cursos"):"🎓 Solicitar cursos";
+        resetInboxScope();body.replaceChildren();run(()=>load());void loadNotices().catch(()=>{});
       }
       inbox.open=true;inbox.scrollIntoView({block:"start"});return;
     }
@@ -2164,13 +2183,13 @@ async function rhLoadPermissions(){
     if(a==="target"){
       mode=b.dataset.destination==="aluno"?"employee":"instructor";courseFilter="";targetId=b.dataset.id;courseGroup=b.dataset.group||"formacao";inbox.hidden=false;
       overlay.querySelector("#rh-course-title").textContent=mode==="instructor"?(courseGroup==="especializacao"?"Solicitações de especializações":"🎓 Solicitações de cursos"):"🎓 Solicitar cursos";
-      inbox.open=false;body.replaceChildren();run(()=>load());return;
+      resetInboxScope();inbox.open=false;body.replaceChildren();run(()=>load());void loadNotices().catch(()=>{});return;
     }
     noticeBusy=true;b.disabled=true;
     try{
       if(a==="ack"){
         await rhNoticeRequest({action:"notifications_ack",id:b.dataset.id});
-        if(noticeKind!=="all"||noticeCourse)await rhRefreshNotices();
+        await rhRefreshNotices();
         await loadNotices(0);
       }else if(a==="previous")await loadNotices(Math.max(0,noticePage-20));
       else if(a==="next")await loadNotices(noticePage+20);

@@ -7,7 +7,11 @@ KINDS={"curso_solicitado","curso_agendado","curso_reagendamento_proposto",
        "curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado",
        "curso_recusado","curso_aprovado","curso_reprovado","curso_certificado_emitido","especializacao_estagio_solicitado","especializacao_supervisor_designado","especializacao_estagio_aceito","especializacao_laudo_enviado"}
 DESTINATIONS={"aluno","instrutor","direcao"}
-COUNTS=("total","aluno","instrutor","direcao","pendentes_acao")
+COUNTS=("total","aluno","instrutor","direcao","pendentes_acao","formacao_staff","especializacao_staff")
+OPERATIONAL={"aeromedico","socorrista","gam"}
+
+def course_group(code):
+    return "formacao" if code in OPERATIONAL else "especializacao"
 
 
 def scope(actor, repo=None):
@@ -41,21 +45,25 @@ def identifier(value):
     except ValueError:raise ValueError("Notificação inválida.") from None
 
 
-def consult(repo,actor,offset=0,limit=20,kind="all",course=""):
+def consult(repo,actor,offset=0,limit=20,kind="all",course="",group="todos",destination="all"):
     if type(offset) is not int or not 0<=offset<=1000000 or type(limit) is not int or not 1<=limit<=50:
         raise ValueError("Página inválida.")
     if kind not in ("all","action","info") or course not in ("","aeromedico","socorrista","gam",*SPECIALIZATIONS):
         raise ValueError("Filtro invalido.")
+    if group not in ("todos","formacao","especializacao") or destination not in ("all","staff","student"):
+        raise ValueError("Filtro invalido.")
+    if course and group!="todos" and course_group(course)!=group:
+        raise ValueError("Curso fora da categoria selecionada.")
     permission=scope(actor,repo)
-    params={**permission,"p_offset":offset,"p_limite":limit}
-    rpc="rpc/hp_rh_notificacoes_cursos_consultar_v2"
-    if kind!="all" or course:
-        rpc="rpc/hp_rh_notificacoes_cursos_filtrar_v1"
-        params.update(p_tipo=kind,p_curso=course)
-    data=repo._request(rpc,payload=params)
+    params={**permission,"p_offset":offset,"p_limite":limit,"p_tipo":kind,"p_curso":course,
+            "p_grupo":group,"p_destino":destination}
+    data=repo._request("rpc/hp_rh_notificacoes_cursos_grupo_v1",payload=params)
     def invalid():raise RepositoryError("Não foi possível consultar as notificações.")
     if not isinstance(data,dict) or any(type(data.get(k)) is not int or data[k]<0 for k in COUNTS):invalid()
     if sum(data[k] for k in DESTINATIONS)!=data["total"] or data["pendentes_acao"]>data["total"]:invalid()
+    if data["formacao_staff"]+data["especializacao_staff"]!=data["instrutor"]+data["direcao"]:invalid()
+    if (group=="formacao" and data["especializacao_staff"]) or (group=="especializacao" and data["formacao_staff"]):invalid()
+    if (destination=="staff" and data["aluno"]) or (destination=="student" and (data["instrutor"] or data["direcao"])):invalid()
     if (not permission["p_direcao"] and data["direcao"]) or (not permission["p_cursos"] and data["instrutor"]):invalid()
     rows=data.get("notificacoes")
     if not isinstance(rows,list) or len(rows)>limit or type(data.get("mais")) is not bool or data.get("proximo_offset")!=offset+limit:invalid()
@@ -66,6 +74,10 @@ def consult(repo,actor,offset=0,limit=20,kind="all",course=""):
                 or type(r.get("exige_acao")) is not bool
                 or any(not isinstance(r.get(k),str) for k in ("id","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","registrado_em"))):invalid()
         if course and r["curso_codigo"]!=course:invalid()
+        if r["curso_codigo"] not in OPERATIONAL and r["curso_codigo"] not in SPECIALIZATIONS:invalid()
+        if group!="todos" and course_group(r["curso_codigo"])!=group:invalid()
+        if destination=="staff" and r["destino"]=="aluno":invalid()
+        if destination=="student" and r["destino"]!="aluno":invalid()
         if kind=="action" and not r["exige_acao"]:invalid()
         if kind=="info" and r["exige_acao"]:invalid()
         if r["destino"]=="instrutor" and r["curso_codigo"] not in permission["p_cursos"]:invalid()
