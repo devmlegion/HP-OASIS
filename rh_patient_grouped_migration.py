@@ -128,6 +128,60 @@ def match_candidate(details):
         raise ValueError("Identidade da mensagem diverge do inventario.")
     return source,ref
 
+# One-time repair of the first real grouped publication. It cannot create a
+# message, change the external second-copy receipt or accept caller IDs.
+DYLLAN_JOB="46440778-f22a-4134-b7d8-c727f6a19428"
+DYLLAN_MESSAGE="1588368383923986643"
+
+def repair_dyllan(actor,repo,*,opener=safe_open):
+    import base64
+    from discord_documents import webhook_url
+    from rh_patient_grouped_delivery import deliver,visual_settings
+    visual=visual_settings()
+    url=webhook_url("OBSTETRICIA")
+    def rpc(action,operation=None,attachment=None):
+        return repo._request("rpc/hp_paciente_ajuste_dyllan_v1",payload={
+          "p_func":actor["discord_id"],"p_acao":action,"p_operacao":operation,"p_anexo":attachment})
+    r=rpc("reservar")
+    if r.get("estado")=="publicado":
+        return {"ok":True,"message":"Publicação do Dyllan já atualizada. Nenhuma nova mensagem."}
+    if r.get("estado")!="reservado":
+        return {"ok":False,"message":"Ajuste aguardando conferência. Não tente novamente."}
+    rid=r["reserva_id"]
+    try:
+        if (r["mensagem_anterior"]!=DYLLAN_MESSAGE or r["paciente"]!="2323"
+            or r["grupo"]!="obstetricia" or len(r["planejado"])!=1
+            or r["planejado"][0]["job"]!=DYLLAN_JOB
+            or r["planejado"][0]["kind"]!="birth"
+            or r["planejado"][0]["second"] is not True):
+            raise ValueError("Reserva divergente.")
+        pdf=base64.b64decode("".join(r["arquivo"].split()),validate=True)
+        if hashlib.sha256(pdf).hexdigest()!=r["sha256"]:
+            raise ValueError("PDF preservado divergente.")
+    except Exception:
+        rpc("recusado",rid)
+        return {"ok":False,"retryable":True,"message":"Ajuste recusado antes da edição. PDF original preservado."}
+    def settle(operation,state,mid,files):
+        if operation!=rid:raise ValueError("Reserva divergente.")
+        attachment=None
+        if state=="publicado":
+            if mid!=DYLLAN_MESSAGE or set(files or {})!={DYLLAN_JOB}:
+                raise ValueError("Recibo divergente.")
+            attachment=files[DYLLAN_JOB]
+        response=rpc(state,rid,attachment)
+        return response["estado"]
+    try:
+        state=deliver(r,pdf,DYLLAN_JOB,url,settle,opener=opener,visual=visual)
+    except Exception:
+        try:rpc("incerto",rid)
+        except Exception:pass
+        state="incerto"
+    if state=="publicado":
+        return {"ok":True,"message":"Publicação existente atualizada. PDF original e mensagem preservados."}
+    if state=="recusado":
+        return {"ok":False,"retryable":True,"message":"Edição recusada. Publicação anterior preservada."}
+    return {"ok":False,"message":"Edição não confirmada. Não reenvie; confira com a Direção."}
+
 def migration_action(payload,actor,repo=None,*,opener=safe_open):
     """Restricted direction-only actions. No delete action and no open URLs."""
     from rh_document_controls import identity_for, active, DIRECTION
@@ -140,6 +194,8 @@ def migration_action(payload,actor,repo=None,*,opener=safe_open):
     identity=identity_for(actor,repo)
     if not active(identity) or identity.get("cargo") not in DIRECTION:raise PermissionError("Operacao exclusiva da Direcao.")
     action=payload.get("action")
+    if action=="patient_grouped_migration_repair_dyllan" and set(payload)=={"action","conferido"} and payload["conferido"] is True:
+        return repair_dyllan(actor,repo,opener=opener)
     if action=="patient_grouped_migration_list" and set(payload)=={"action"}:
         return {"mensagens":[{"id":mid,"grupo":group} for mid,(group,_) in MIGRATION_MESSAGES.items()]+[{"id":mid,"grupo":"segunda_via"} for mid in EXTERNAL]}
     if action=="patient_grouped_migration_inspect" and set(payload)=={"action","mensagem"}:

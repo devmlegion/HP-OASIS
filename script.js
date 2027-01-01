@@ -2940,6 +2940,7 @@ document.addEventListener("click", async event=>{
     '<p class="finance-muted">Conferir não publica. Registrar preserva o PDF original. Publicar cria ou atualiza o agrupamento, sem remover as mensagens antigas.</p><div class="finance-actions"><button type="button" class="finance-button" data-mig-all>Conferir todos</button></div><div role="status"></div><div data-mig-list></div>');
   const list=overlay.querySelector("[data-mig-list]"), status=overlay.querySelector("[role=status]");
   const all=overlay.querySelector("[data-mig-all]"), states=new Map();let busy=false;
+  const dyllanOriginal="1587828684683878400";
   const labels={psicologia:"Psicologia",pediatria:"Pediatria",segunda_via:"Segunda via"};
   const rpc=async (action,fields={})=>(await documentControlRequest({action:"patient_grouped_migration_"+action,...fields})).json();
   function draw(){
@@ -2948,11 +2949,12 @@ document.addEventListener("click", async event=>{
       (x.doc?'<p><strong>'+escapeHTML(x.doc.patient)+' | '+escapeHTML(x.doc.patient_id)+'</strong> · '+escapeHTML(x.doc.kind)+'</p><p class="finance-muted">'+escapeHTML(x.doc.doctor)+' · '+escapeHTML(x.doc.file)+'</p>':"")+
       (x.error?'<p role="alert">'+escapeHTML(x.error)+'</p>':"")+
       (x.message?'<p role="status">'+escapeHTML(x.message)+'</p>':"")+
-      (x.confirm?'<p>'+ (x.confirm==="register"?'Confirma que o PDF histórico corresponde a este paciente?':'Confirma a publicação agrupada? A mensagem antiga continuará intacta.')+'</p><div class="finance-actions">'+
-        button(mid,"cancel","Voltar")+button(mid,"confirm-"+x.confirm,x.confirm==="register"?"Confirmar registro":"Confirmar publicação",true)+'</div>':
+      (x.confirm?'<p>'+ (x.confirm==="register"?'Confirma que o PDF histórico corresponde a este paciente?':x.confirm==="repair"?'Atualizar somente a mensagem agrupada do Dyllan? O PDF original e a mensagem de segunda via permanecerão intactos.':'Confirma a publicação agrupada? A mensagem antiga continuará intacta.')+'</p><div class="finance-actions">'+
+        button(mid,"cancel","Voltar")+button(mid,"confirm-"+x.confirm,x.confirm==="register"?"Confirmar registro":x.confirm==="repair"?"Confirmar atualização":"Confirmar publicação",true)+'</div>':
         '<div class="finance-actions">'+button(mid,"inspect","Conferir")+
+        (mid===dyllanOriginal?(x.doc&&x.match&&!x.repairDone&&!x.uncertain?button(mid,"repair","Atualizar publicação existente",true):"")+(x.repairDone?'<span>✓ Atualizado</span>':""):
         (x.doc&&x.match&&!x.job?button(mid,"register","Registrar PDF"):"")+
-        (x.job&&!x.published&&!x.uncertain?button(mid,"publish","Publicar agrupamento",true):"")+
+        (x.job&&!x.published&&!x.uncertain?button(mid,"publish","Publicar agrupamento",true):""))+
         (x.published?'<span>✓ Publicado</span>':x.job?'<span>✓ PDF preservado</span>':"")+'</div>')+'</article>').join("");
     all.disabled=busy;
   }
@@ -2976,12 +2978,22 @@ document.addEventListener("click", async event=>{
     const b=e.target.closest("[data-mig-op]");if(!b||busy)return;
     const mid=b.dataset.mid,op=b.dataset.migOp,x=states.get(mid);if(!x)return;
     if(op==="cancel"){x.confirm=null;draw();return;}
-    if((op==="register"&&x.doc&&x.match&&!x.job)||(op==="publish"&&x.job&&!x.published&&!x.uncertain)){
+    if((op==="register"&&mid!==dyllanOriginal&&x.doc&&x.match&&!x.job)||(op==="publish"&&mid!==dyllanOriginal&&x.job&&!x.published&&!x.uncertain)||(op==="repair"&&mid===dyllanOriginal&&x.doc&&x.match&&!x.repairDone&&!x.uncertain)){
       for(const state of states.values())state.confirm=null;
       x.confirm=op;draw();return;
     }
     if(op==="inspect"){run(()=>inspect(mid,x),x);return;}
-    if(op==="confirm-register"&&x.confirm==="register"&&x.doc&&x.match&&!x.job){
+    if(op==="confirm-repair"&&mid===dyllanOriginal&&x.confirm==="repair"&&x.doc&&x.match&&!x.repairDone&&!x.uncertain){
+      x.confirm=null;x.error="";x.message="Atualizando a publicação existente…";
+      run(async()=>{
+        try{
+          const r=await rpc("repair_dyllan",{conferido:true});
+          x.repairDone=r.ok===true;x.uncertain=!x.repairDone&&r.retryable!==true;
+          x.error=x.repairDone?"":r.message;x.message=x.repairDone?r.message:"";status.textContent=r.message;
+        }catch(err){x.uncertain=true;throw new Error("Atualização não confirmada. Confira antes de tentar novamente. "+err.message);}
+      },x);return;
+    }
+    if(op==="confirm-register"&&mid!==dyllanOriginal&&x.confirm==="register"&&x.doc&&x.match&&!x.job){
       x.confirm=null;x.error="";x.message="Registrando o PDF original…";
       run(async()=>{
         const r=await rpc("register",{mensagem:mid,sha256:x.doc.sha256,conferido:true});
@@ -2989,7 +3001,7 @@ document.addEventListener("click", async event=>{
         x.job=r.registro.id;x.message=r.message;status.textContent=r.message;
       },x);return;
     }
-    if(op==="confirm-publish"&&x.confirm==="publish"&&x.job&&!x.published&&!x.uncertain){
+    if(op==="confirm-publish"&&mid!==dyllanOriginal&&x.confirm==="publish"&&x.job&&!x.published&&!x.uncertain){
       x.confirm=null;x.error="";x.message="Publicando agrupamento…";
       run(async()=>{
         try{
