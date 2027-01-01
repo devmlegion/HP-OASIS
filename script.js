@@ -2949,10 +2949,10 @@ document.addEventListener("click", async event=>{
       (x.doc?'<p><strong>'+escapeHTML(x.doc.patient)+' | '+escapeHTML(x.doc.patient_id)+'</strong> · '+escapeHTML(x.doc.kind)+'</p><p class="finance-muted">'+escapeHTML(x.doc.doctor)+' · '+escapeHTML(x.doc.file)+'</p>':"")+
       (x.error?'<p role="alert">'+escapeHTML(x.error)+'</p>':"")+
       (x.message?'<p role="status">'+escapeHTML(x.message)+'</p>':"")+
-      (x.confirm?'<p>'+ (x.confirm==="register"?'Confirma que o PDF histórico corresponde a este paciente?':x.confirm==="repair"?'Atualizar somente a mensagem agrupada do Dyllan? O PDF original e a mensagem de segunda via permanecerão intactos.':'Confirma a publicação agrupada? A mensagem antiga continuará intacta.')+'</p><div class="finance-actions">'+
-        button(mid,"cancel","Voltar")+button(mid,"confirm-"+x.confirm,x.confirm==="register"?"Confirmar registro":x.confirm==="repair"?"Confirmar atualização":"Confirmar publicação",true)+'</div>':
+      (x.confirm?'<p>'+ (x.confirm==="register"?'Confirma que o PDF histórico corresponde a este paciente?':x.confirm==="repair"?'Republicar somente em Obstetrícia? O PDF original e a mensagem de segunda via permanecerão intactos. A publicação antiga será removida manualmente após conferência.':'Confirma a publicação agrupada? A mensagem antiga continuará intacta.')+'</p><div class="finance-actions">'+
+        button(mid,"cancel","Voltar")+button(mid,"confirm-"+x.confirm,x.confirm==="register"?"Confirmar registro":x.confirm==="repair"?"Confirmar republicação":"Confirmar publicação",true)+'</div>':
         '<div class="finance-actions">'+button(mid,"inspect","Conferir")+
-        (mid===dyllanOriginal?(x.doc&&x.match&&!x.repairDone&&!x.uncertain?button(mid,"repair","Atualizar publicação existente",true):"")+(x.repairDone?'<span>✓ Atualizado</span>':""):
+        (mid===dyllanOriginal?(x.doc&&x.match&&!x.repairDone&&!x.uncertain?button(mid,"repair","Republicar em Obstetrícia",true):"")+(x.repairDone?'<span>✓ Republicado</span>':""):
         (x.doc&&x.match&&!x.job?button(mid,"register","Registrar PDF"):"")+
         (x.job&&!x.published&&!x.uncertain?button(mid,"publish","Publicar agrupamento",true):""))+
         (x.published?'<span>✓ Publicado</span>':x.job?'<span>✓ PDF preservado</span>':"")+'</div>')+'</article>').join("");
@@ -2984,7 +2984,7 @@ document.addEventListener("click", async event=>{
     }
     if(op==="inspect"){run(()=>inspect(mid,x),x);return;}
     if(op==="confirm-repair"&&mid===dyllanOriginal&&x.confirm==="repair"&&x.doc&&x.match&&!x.repairDone&&!x.uncertain){
-      x.confirm=null;x.error="";x.message="Atualizando a publicação existente…";
+      x.confirm=null;x.error="";x.message="Republicando em Obstetrícia…";
       run(async()=>{
         try{
           const r=await rpc("repair_dyllan",{conferido:true});
