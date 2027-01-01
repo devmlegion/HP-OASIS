@@ -72,7 +72,7 @@ async function financialRequest(payload){
 }
 function syncCatalogNotice(){
   const notice=document.querySelector(".institutional-notice span:last-child");
-  if(notice&&hpFinancialAccess)notice.textContent=catalogReady()?"Tudo que for comercializado deverá ser repassado "+catalogRate+"% para o Banco do Hospital do Sul.":catalogFailure||"Consultando preços e percentual de repasse…";
+  if(notice&&hpFinancialAccess)notice.textContent=catalogReady()?"Novo REPASSE de "+catalogRate+"% ao Painel.":catalogFailure||"Consultando preços e percentual de repasse…";
   if(discountInput){discountInput.value=catalogRate===null?"":String(catalogRate);discountInput.setAttribute("aria-label",catalogRate===null?"Percentual indisponível":"Percentual do repasse: "+catalogRate+" por cento");}
 }
 function applyCatalogSnapshot(d){

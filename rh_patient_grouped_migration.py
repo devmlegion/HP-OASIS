@@ -48,7 +48,7 @@ def parse_message(message, group, mid, *, second=False):
         for f in e.get("fields") or []: append(str(f.get("name",""))+": "+str(f.get("value","")))
     titles={normalized(DOCS[k][1]):k for k in GROUPS if GROUPS[k]==group or (second and k in ("adoption","apprentice","birth","vaccination"))}
     matches={k for title,k in titles.items() if any(title in normalized(line) for line in lines)}
-    if len(matches)!=1 or bool(any("2ª via" in normalized(line) for line in lines))!=second:
+    if len(matches)!=1 or bool(any("2a via" in normalized(line) for line in lines))!=second:
         raise ValueError("Tipo de documento exige conferencia.")
     kind=matches.pop()
     def field(labels):
