@@ -5,7 +5,7 @@ const data = [
   { category: "Medicamentos", icon: "pill", items: [
     ["Sinkaulmy", 470], ["Analgésico", 585], ["Ritmoneury", 530], ["Antialérgico", 585]
   ]},
-  { category: "Itens Médicos", displayName: "Equipamentos Médicos", icon: "clipboard", items: [
+  { category: "Itens Médicos", displayName: "Equipamentos Médicos", icon: "firstAidKit", items: [
     ["Relógio HP", 7500],
     /* HP_ADMIN_ITEMS_BEGIN */
     ["Teste de Gravidez", 500, "NÃO VENDER"],
@@ -38,7 +38,7 @@ const data = [
     ]}
     /* HP_SURGERY_END */
   ]},
-  { category: "Documentos HP", displayName: "Documentos HP-SUL (arquivo)", icon: "fileText", access: "Apenas administração e Direção", items: [
+  { category: "Documentos HP", displayName: "Documentos HP-SUL", icon: "fileText", access: "Apenas administração e Direção", items: [
     ["2ª Via Laudo de Nascimento", 30000],
     ["2ª Via Laudo Psicológico – Jovem Aprendiz", 40000],
     ["2ª Via Laudo Psicológico – Adoção", 60000],
@@ -506,6 +506,12 @@ function updateTotal() {
 
 function categoryIcon(type) {
   const paths = {
+    discord: '<path d="M8.3 5.6 7.8 4a15 15 0 0 0-4.1 1.5C1.4 9 1 12.6 1.7 16.3a18 18 0 0 0 5.1 2.6l1.1-1.8m7.8-11.5.5-1.6a15 15 0 0 1 4.1 1.5C22.6 9 23 12.6 22.3 16.3a18 18 0 0 1-5.1 2.6l-1.1-1.8M6.5 6.5a15 15 0 0 1 11 0M5.8 15.9a14 14 0 0 0 12.4 0"/><ellipse cx="8.4" cy="12.2" rx="1.45" ry="1.8" fill="currentColor" stroke="none"/><ellipse cx="15.6" cy="12.2" rx="1.45" ry="1.8" fill="currentColor" stroke="none"/>',
+    firstAidKit: '<rect x="3" y="7" width="18" height="14" rx="2.5"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M12 11v6m-3-3h6"/>',
+    medicine: '<path d="M12 3v19M10 3h4M15.5 5c-1.5-1.6-4.2-.7-4.5 1.2-.4 2.4 5.2 2.8 5.1 5.5-.1 2.5-7.4 2.7-7.4 5.2 0 1.3 1.5 2 3.3 2.5M15.5 5l1.1 1.2"/><circle cx="15.1" cy="5.2" r=".45" fill="currentColor" stroke="none"/>',
+    dollar: '<path d="M12 2v20M17 6.2H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H7" transform="translate(0 -1)"/>',
+    percent: '<path d="m5 19 14-14"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
     trophy: '<path d="M8 3h8v7a4 4 0 0 1-8 0V3ZM8 5H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 3v4m-4 3h8m-6-3h4v3"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="8"/>',
     bandage: '<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M7 7v10M17 7v10"/><rect x="9" y="9" width="6" height="6" rx=".7"/><path d="M10.5 10.5h.01M13.5 10.5h.01M10.5 13.5h.01M13.5 13.5h.01"/>',
@@ -1557,6 +1563,120 @@ function render() {
   syncCatalogNotice();
 }
 
+// First-look announcement only. No assistant API, no question input, no automatic popup.
+(function bindAssistantTeaser(){
+  const opener=document.getElementById("hpAssistantTeaserOpen");
+  const dialog=document.getElementById("hpAssistantTeaser");
+  if(!opener||!dialog||typeof dialog.showModal!=="function")return;
+  const parts=Array.from(dialog.querySelectorAll("[data-teaser-part]"));
+  const messages=dialog.querySelector(".hp-assistant-messages");
+  const closer=document.getElementById("hpAssistantTeaserClose");
+  const timeouts=new Set();
+  let openedByTeaser=false;
+  function clearTimers(){for(const id of timeouts)clearTimeout(id);timeouts.clear();}
+  function schedule(fn,ms){
+    const id=setTimeout(()=>{timeouts.delete(id);if(dialog.open)fn();},ms);
+    timeouts.add(id);
+  }
+  function dismiss(){
+    clearTimers();
+    if(dialog.open)dialog.close();
+    if(!openedByTeaser)return;
+    openedByTeaser=false;
+    if(!document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible, dialog[open]")){
+      document.body.classList.remove("modal-open");
+    }
+    opener.focus({preventScroll:true});
+  }
+  opener.addEventListener("click",()=>{
+    if(dialog.open||document.body.classList.contains("modal-open")||
+       document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible, dialog[open]"))return;
+    clearTimers();
+    parts.forEach(p=>p.hidden=true);
+    messages.scrollTop=0;
+    try{dialog.showModal();}catch{return;}
+    openedByTeaser=true;
+    document.body.classList.add("modal-open");
+    const reduced=window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const delays=[0,1500,3500,5700,7900];
+    parts.forEach((part,i)=>{
+      const reveal=()=>{part.hidden=false;messages.scrollTop=messages.scrollHeight;};
+      if(reduced||i===0)reveal();
+      else schedule(reveal,delays[i]);
+    });
+    schedule(dismiss,(reduced?0:delays[parts.length-1])+15000);
+  });
+  closer.addEventListener("click",dismiss);
+  dialog.addEventListener("cancel",event=>{event.preventDefault();dismiss();});
+  dialog.addEventListener("keydown",event=>{if(event.key==="Escape")event.stopPropagation();});
+  dialog.addEventListener("close",()=>{if(!dialog.open)dismiss();});
+})();
+
+// Central Operacional: touch navigation is confined to the category workspace.
+let hpCatalogNavigationAnimation=null;
+function animateCatalogNavigation(backward){
+  if(!window.matchMedia?.("(any-pointer: coarse)").matches||
+     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return;
+  const view=selectedCategoryIndex===null?categorySidebar:categoryWorkspace;
+  hpCatalogNavigationAnimation?.cancel();
+  hpCatalogNavigationAnimation=view.animate?.([
+    {opacity:.65,transform:"translateX("+(backward?-8:8)+"px)"},
+    {opacity:1,transform:"translateX(0)"}
+  ],{duration:180,easing:"ease-out"});
+}
+function backCatalogLevel(allCategories=false,restoreFocus=false){
+  if(selectedCategoryIndex===null)return false;
+  if(!allCategories&&selectedSpecialtyIndex!==null){
+    selectedSpecialtyIndex=null;renderWorkspace();
+  }else{
+    selectedCategoryIndex=null;selectedSpecialtyIndex=null;renderCatalog();
+    if(restoreFocus)categorySidebar.querySelector("button")?.focus();
+  }
+  animateCatalogNavigation(true);
+  return true;
+}
+function hpCatalogGestureBlocked(){
+  return document.body.classList.contains("modal-open")||
+    !!document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible");
+}
+(function bindCatalogBackGesture(){
+  let start=null;
+  const ignored="input,textarea,select,a,label,[contenteditable],.quantity-control,[role=slider],[role=dialog],button:not([data-specialty-index])";
+  categoryWorkspace.addEventListener("touchstart",event=>{
+    start=null;
+    if(event.touches.length!==1||selectedCategoryIndex===null||hpCatalogGestureBlocked()||
+       event.target.closest?.(ignored))return;
+    const t=event.touches[0],width=document.documentElement.clientWidth;
+    // Leave the screen edges to native OS/browser gestures.
+    if(t.clientX<28||t.clientX>width-28)return;
+    start={id:t.identifier,x:t.clientX,y:t.clientY,time:performance.now(),
+      width,category:selectedCategoryIndex,specialty:selectedSpecialtyIndex};
+  },{passive:true});
+  categoryWorkspace.addEventListener("touchmove",event=>{
+    if(!start)return;
+    if(event.touches.length!==1||hpCatalogGestureBlocked()){start=null;return;}
+    const t=event.touches[0];
+    if(t.identifier!==start.id){start=null;return;}
+    const dx=t.clientX-start.x,dy=Math.abs(t.clientY-start.y);
+    // Reject scrolling and direction changes; never interfere with a vertical pan.
+    if(dx<-18||dy>40||(dy>18&&dy>Math.abs(dx))){start=null;}
+  },{passive:true});
+  categoryWorkspace.addEventListener("touchcancel",()=>{start=null;},{passive:true});
+  categoryWorkspace.addEventListener("touchend",event=>{
+    const gesture=start;start=null;
+    if(!gesture||event.touches.length!==0||hpCatalogGestureBlocked()||
+       selectedCategoryIndex!==gesture.category||selectedSpecialtyIndex!==gesture.specialty||
+       gesture.width!==document.documentElement.clientWidth)return;
+    const t=Array.from(event.changedTouches).find(t=>t.identifier===gesture.id);
+    if(!t||!event.cancelable)return;
+    const dx=t.clientX-gesture.x,dy=Math.abs(t.clientY-gesture.y);
+    const threshold=Math.max(64,Math.min(96,gesture.width*.18));
+    if(performance.now()-gesture.time>900||dx<threshold||dy>40||dx<dy*1.8)return;
+    event.preventDefault(); // Suppress a synthesized click after a recognized swipe.
+    backCatalogLevel();
+  },{passive:false});
+})();
+
 catalog.addEventListener("click", event => {
   if(event.target.closest("[data-monthly-award]")){void openMonthlyAwardAdmin();return;}
   const copyButton=event.target.closest("[data-copy-doc]");
@@ -1571,12 +1691,10 @@ catalog.addEventListener("click", event => {
   if (actionButton) {
     if(actionButton.dataset.action==="catalog-retry"){refreshCatalog(true);return;}
     if(actionButton.dataset.action==="back-categories"){
-      selectedCategoryIndex=null;selectedSpecialtyIndex=null;renderCatalog();
-      categorySidebar.querySelector("button")?.focus();return;
+      backCatalogLevel(true,true);return;
     }
     if (actionButton.dataset.action === "back-specialties") {
-      selectedSpecialtyIndex = null;
-      renderWorkspace();
+      backCatalogLevel();
       return;
     }
     const name = actionButton.dataset.name;
@@ -1591,6 +1709,7 @@ catalog.addEventListener("click", event => {
       selectedCategoryIndex = nextIndex;
       selectedSpecialtyIndex = null;
       renderCatalog();
+      animateCatalogNavigation(false);
     }
     return;
   }
@@ -1602,6 +1721,7 @@ catalog.addEventListener("click", event => {
     if (category?.groups?.[nextIndex] && !blockedGroup(category,category.groups[nextIndex])) {
       selectedSpecialtyIndex = nextIndex;
       renderWorkspace();
+      animateCatalogNavigation(false);
     }
   }
 });
@@ -1619,9 +1739,10 @@ const allTrainingCards=[{key:"trainingAero",title:"Formação de Aeromédico"},{
 const allSpecializationCards=[["psicologia","Psicologia"],["obstetricia","Obstetrícia"],["pediatria","Pediatria"],["cirurgia","Cirurgia"],["anestesiologia","Anestesiologia"]].map(([codigo,nome])=>({codigo,nome:"Especialização em "+nome}));
 function specializationCard(course){
   const allowed=hpDocumentPerms.segunda_via_certificados===true;
-  if(blockedCourse(course.codigo))return lockedCard(course.nome,"specialty-card");
-  const inside=`<span class="specialty-card-icon">${categoryIcon(specializationIcons[course.codigo]||"graduationCap")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.nome)}</strong><small>Segunda via de certificado</small></span>`;
-  return allowed?`<button type="button" class="specialty-card" data-reprint-course="${escapeHTML(course.codigo)}">${inside}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`:`<article class="specialty-card">${inside}</article>`;
+  const title=allowed?"2ª Via Certificado de "+hpCertificateCopyTitles[course.codigo]:course.nome;
+  if(blockedCourse(course.codigo))return lockedCard(title,"specialty-card");
+  const inside=`<span class="specialty-card-icon">${categoryIcon(specializationIcons[course.codigo]||"graduationCap")}</span><span class="specialty-card-copy"><strong>${escapeHTML(title)}</strong><small>Segunda via de certificado</small></span>`;
+  return allowed?`<button type="button" class="specialty-card" data-reprint-course="${escapeHTML(course.codigo)}">${inside}<span class="hp-surgery-lookup-icon" aria-hidden="true">${categoryIcon("search")}</span></button>`:`<article class="specialty-card">${inside}</article>`;
 }
 function hasProntuarioAccess(){return !!hpDocumentPerms.prontuarios_consulta?.length||hpDocumentPerms.historico_cirurgico===true;}
 function prontuarioCard(){
@@ -1654,7 +1775,7 @@ function syncSpecializationCategory(perms){
   const courses=allowed?allTrainingCards:hpCourses;
   const specialties=allowed?allSpecializationCards.map(c=>({...c,...specs.find(x=>x.codigo===c.codigo)})):specs;
   sync("Formação e Certificação",courses.length||hpCourseDirection||specialties.length?{category:"Formação e Certificação",icon:"graduationCap",access:allowed?"Segunda via de certificados":"Cursos e certificações",courses,specialties,items:[]}:null);
-  sync("Especializações Médicas",hasProntuarioAccess()?{category:"Especializações Médicas",icon:"stethoscope",access:"Médicos credenciados",prontuarios:true,items:[]}:null);
+  sync("Especializações Médicas",hasProntuarioAccess()?{category:"Especializações Médicas",icon:"medicine",access:"Médicos credenciados",prontuarios:true,items:[]}:null);
   const financialAdmin=typeof hpDirectionAccess!=="undefined"&&hpDirectionAccess;
   sync("Painel Administrativo",financialAdmin||hpDocumentPerms.gerenciar_provas===true?{category:"Painel Administrativo",icon:"settings",administration:true,access:"APENAS DIREÇÃO",items:[]}:null);
   const ti=data.findIndex(c=>c.category==="Formação e Certificação"),si=data.findIndex(c=>c.prontuarios);
@@ -1672,9 +1793,11 @@ function trainingGroupsMarkup(category){
     (specialties.length?part("Especializações Médicas",specialties.map(specializationCard).join(""),rhInstructorCard(true)):"");
 }
 function trainingCourseCard(course){
-  if(blockedCourse(trainingCode[course.key]))return lockedCard(course.title,"specialty-card");
-  const inside=`<span class="specialty-card-icon">${categoryIcon(course.key==="trainingAero"?"helicopter":course.key==="trainingGam"?"motorcycle":"ambulance")}</span><span class="specialty-card-copy"><strong>${escapeHTML(course.title)}</strong><small>Segunda via de certificado</small></span>`;
-  return hpDocumentPerms.segunda_via_certificados===true?`<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}">${inside}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>`:`<article class="specialty-card training-course-card">${inside}</article>`;
+  const allowed=hpDocumentPerms.segunda_via_certificados===true;
+  const title=allowed?"2ª Via Certificado de "+hpCertificateCopyTitles[trainingCode[course.key]]:course.title;
+  if(blockedCourse(trainingCode[course.key]))return lockedCard(title,"specialty-card");
+  const inside=`<span class="specialty-card-icon">${categoryIcon(course.key==="trainingAero"?"helicopter":course.key==="trainingGam"?"motorcycle":"ambulance")}</span><span class="specialty-card-copy"><strong>${escapeHTML(title)}</strong><small>Segunda via de certificado</small></span>`;
+  return allowed?`<button type="button" class="specialty-card training-course-card" data-training-course="${escapeHTML(course.key)}">${inside}<span class="hp-surgery-lookup-icon" aria-hidden="true">${categoryIcon("search")}</span></button>`:`<article class="specialty-card training-course-card">${inside}</article>`;
 }
 let documentControlOverlay=null,documentControlURL=null;
 function closeDocumentControl(){
@@ -1729,7 +1852,7 @@ async function openAvailabilityAdmin(){
 const hpCertificateCopyTitles={aeromedico:"Aeromédico",socorrista:"Socorrista",gam:"GAM",psicologia:"Especialização em Psicologia",obstetricia:"Especialização em Obstetrícia",pediatria:"Especialização em Pediatria",cirurgia:"Especialização em Cirurgia",anestesiologia:"Especialização em Anestesiologia"};
 function secondCopyCards(category){
   const section=(title,html)=>html?'<section class="training-section"><h3 class="training-section-title">'+escapeHTML(title)+'</h3><div class="specialty-grid">'+html+'</div></section>':"";
-  const card=(title,attr,info,icon)=>'<button type="button" class="specialty-card hp-copy-card" '+attr+'><span class="specialty-card-icon">'+categoryIcon(icon)+'</span><span class="specialty-card-copy"><strong>'+escapeHTML(title)+'</strong>'+(info?'<small>'+escapeHTML(info)+'</small>':"")+'</span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>';
+  const card=(title,attr,info,icon)=>'<button type="button" class="specialty-card hp-copy-card" '+attr+'><span class="specialty-card-icon">'+categoryIcon(icon)+'</span><span class="specialty-card-copy"><strong>'+escapeHTML(title)+'</strong>'+(info?'<small>'+escapeHTML(info)+'</small>':"")+'</span><span class="hp-surgery-lookup-icon" aria-hidden="true">'+categoryIcon("search")+'</span></button>';
   const docs=hpDocumentPerms.segunda_via_documentos===true?Object.entries(hpCopyItems).map(([key,title])=>{
     const row=category.items.find(i=>i[0]===title);
     return blockedItem(title)?lockedCard(title,"specialty-card"):card(title,'data-copy-doc="'+key+'"',row?money(row[1]):"","fileText");
@@ -2061,10 +2184,10 @@ function proofManagementCard(){
   return `<button type="button" class="specialty-card rh-service-card" data-rh-open="proof-management" data-rh-exam-entry ${hpDocumentPerms.gerenciar_provas===true?"":"hidden"}><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>Gerenciar provas teóricas</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`;
 }
 function pendingClinicalCard(){
-  return hpDocumentPerms.gerenciar_provas===true?`<button type="button" class="specialty-card" data-clinical-pending><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>Atendimentos clínicos pendentes</strong><small>Revisão pela Direção após 24h</small></span><span data-clinical-pending-count class="rh-notice-badge" ${hpClinicalPending?"":"hidden"}>${hpClinicalPending}</span><span class="specialty-card-arrow">→</span></button>`:"";
+  return hpDocumentPerms.gerenciar_provas===true?`<button type="button" class="specialty-card" data-clinical-pending><span class="specialty-card-icon">${categoryIcon("stethoscope")}</span><span class="specialty-card-copy"><strong>Atendimentos clínicos pendentes</strong><small>Revisão pela Direção após 24h</small></span><span data-clinical-pending-count class="rh-notice-badge" ${hpClinicalPending?"":"hidden"}>${hpClinicalPending}</span><span class="specialty-card-arrow">→</span></button>`:"";
 }
 function administrativeCards(){
-  return monthlyAwardCard()+(typeof HP_DISCORD_CONFIG_AVAILABLE!=="undefined"&&HP_DISCORD_CONFIG_AVAILABLE?'<button type="button" class="specialty-card" data-discord-config><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Configuração do Discord</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess&&typeof HP_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-grouped-migration><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Migração de documentos</strong><small>Conferência temporária da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
+  return monthlyAwardCard()+(typeof HP_COURSE_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_COURSE_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-course-grouped-admin><span class="specialty-card-icon">'+categoryIcon("graduationCap")+'</span><span class="specialty-card-copy"><strong>Publicações de cursos</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(typeof HP_DISCORD_CONFIG_AVAILABLE!=="undefined"&&HP_DISCORD_CONFIG_AVAILABLE?'<button type="button" class="specialty-card" data-discord-config><span class="specialty-card-icon">'+categoryIcon("discord")+'</span><span class="specialty-card-copy"><strong>Configuração do Discord</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess&&typeof HP_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-grouped-migration><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Migração de documentos</strong><small>Conferência temporária da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("lock")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
 }
 function rhHomeCards(){
   return rhAbsenceCard()+`<button type="button" class="specialty-card rh-service-card" data-rh-open="courses" data-rh-course-entry hidden><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>Solicitar cursos</strong><small data-rh-course-label>Aeromédico, Socorrista ou GAM</small></span>${rhNoticeBadge("student")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="record"><span class="specialty-card-icon">${categoryIcon("idCard")}</span><span class="specialty-card-copy"><strong>Minha ficha funcional</strong><small>Cadastro e histórico profissional</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="management" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("users")}</span><span class="specialty-card-copy"><strong>Gestão de RH</strong><small>Quadro de funcionários</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="admissions" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("calendar")}</span><span class="specialty-card-copy"><strong>Avaliação de funcionários</strong><small>Admissões com sete dias ou mais</small></span>${rhNoticeBadge("admission")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>${rhHabilitationCard()}<p class="finance-muted" data-rh-access-status role="status"></p>`;
@@ -3191,7 +3314,7 @@ setInterval(()=>void refreshMonthlyAward(),60000);
 
 // Financial administration: roles are revalidated by the API for every request.
 function adminHomeCards(){
-  const financial=hpDirectionAccess?[["prices","clipboard","Tabela de preços","Editar valores de itens e serviços"],["percentage","settings","Percentual de repasse","Alterar o percentual vigente"],["history","fileText","Histórico de alterações","Consultar registros administrativos"]].map(([view,icon,title,desc])=>`<button type="button" class="specialty-card" data-admin-open="${view}"><span class="specialty-card-icon">${categoryIcon(icon)}</span><span class="specialty-card-copy"><strong>${title}</strong><small>${desc}</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`).join(""):"";
+  const financial=hpDirectionAccess?[["prices","dollar","Tabela de preços","Editar valores de itens e serviços"],["percentage","percent","Percentual de repasse","Alterar o percentual vigente"],["history","check","Histórico de alterações","Consultar registros administrativos"]].map(([view,icon,title,desc])=>`<button type="button" class="specialty-card" data-admin-open="${view}"><span class="specialty-card-icon">${categoryIcon(icon)}</span><span class="specialty-card-copy"><strong>${title}</strong><small>${desc}</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>`).join(""):"";
   return financial;
 }
 if(hpDirectionAccess){
@@ -3456,4 +3579,98 @@ document.addEventListener("click",async e=>{
     }
   });
   try{model=await req("get");draw();}catch(error){status.textContent=error.message;}
+});
+
+/* Protected director-only course publication migration. No native confirm dialogs. */
+document.addEventListener("click",async e=>{
+  if(!e.target.closest("[data-course-grouped-admin]")||typeof HP_COURSE_GROUPED_MIGRATION_AVAILABLE==="undefined"||!HP_COURSE_GROUPED_MIGRATION_AVAILABLE)return;
+  const overlay=documentControlModal("Publicações de cursos","Exclusivo do Diretor",
+    '<div data-course-grouped-summary></div><p role="status" aria-live="polite"></p><div data-course-grouped-confirm></div><div data-course-grouped-list></div>');
+  const summary=overlay.querySelector("[data-course-grouped-summary]"),status=overlay.querySelector("[role=status]"),
+    confirmation=overlay.querySelector("[data-course-grouped-confirm]"),list=overlay.querySelector("[data-course-grouped-list]");
+  const rpc=async(op,extra={})=>(await documentControlRequest({action:"course_grouped_migration_"+op,...extra})).json();
+  let busy=false,data=null,confirm=null;const checked=new Map();
+  const esc=escapeHTML;
+  const button=(op,label,id="",disabled=false)=>'<button type="button" class="finance-button" data-cg-op="'+op+'" data-cg-id="'+esc(id)+'" '+(busy||disabled?"disabled":"")+'>'+esc(label)+'</button>';
+  const labels={individual:"Publicações individuais",migracao:"Migração em andamento",agrupado:"Agrupamento ativo"};
+  function draw(){
+    if(!overlay.isConnected||!data)return;
+    const done=data.solicitacoes.filter(x=>x.confirmado&&!x.incerto).length,locked=data.solicitacoes.some(x=>x.reserva_estado||x.incerto);
+    const validated=data.solicitacoes.every(x=>checked.get(x.id)===x.revisao);
+    summary.innerHTML='<div class="finance-card"><strong>'+esc(labels[data.modo]||data.modo)+'</strong><p>'+done+' / '+data.total+' solicitações confirmadas · '+data.funcionarios+' funcionários</p><div class="finance-actions">'+button("refresh","Atualizar")+
+      (data.modo==="individual"?button("check","Conferir todas")+button("start","Iniciar migração","",!validated):data.modo==="migracao"?button("all","Publicar pendentes","",locked||done===data.total)+button("finish","Concluir migração","",locked||done!==data.total):"")+'</div></div>';
+    const groups=new Map();for(const x of data.solicitacoes){if(!groups.has(x.funcionario_discord_id))groups.set(x.funcionario_discord_id,[]);groups.get(x.funcionario_discord_id).push(x);}
+    list.innerHTML=Array.from(groups.values(),rows=>{
+      const latest=rows[rows.length-1],c=rows.filter(x=>x.confirmado&&!x.incerto).length;
+      return '<article class="finance-card"><strong>'+esc(latest.nome)+' | '+esc(latest.cidade)+'</strong><p class="finance-muted">'+c+' / '+rows.length+' confirmadas</p>'+
+      rows.map(x=>'<div class="finance-card"><b>'+esc(x.curso)+'</b><p>'+esc(x.situacao)+'</p>'+
+        (x.agrupada?'<a target="_blank" rel="noopener noreferrer" href="https://discord.com/channels/1438686157268451420/1560380190507663360/'+esc(x.agrupada)+'">Consultar agrupamento</a>':'')+
+        '<div class="finance-actions">'+(x.confirmado&&!x.incerto?'✓ Publicado':
+        x.reserva_solicitacao===x.id&&x.reserva_estado==="reservado"?button("release","Conferir reserva",x.id):
+        x.reserva_solicitacao===x.id&&["enviando","incerto"].includes(x.reserva_estado)?button("reconcile","Conferir entrega",x.id):
+        x.incerto||x.reserva_estado?"Aguardando conferência":
+        data.modo==="migracao"?button("publish","Publicar agrupamento",x.id):"Pendente")+'</div></div>').join("")+'</article>';
+    }).join("");
+  }
+  const prompts={start:"Iniciar migração? Novos registros continuarão sendo salvos; seus comunicados aguardam o novo agrupamento.",all:"Publicar as solicitações pendentes em ordem cronológica? Nenhuma mensagem antiga será excluída.",finish:"Ativar o agrupamento definitivo? Confira as publicações no Discord antes de confirmar.",publish:"Publicar esta solicitação no agrupamento? O registro original será preservado.",reconcile:"Informe o ID ou link da mensagem agrupada encontrada no Discord. Nenhum novo envio será realizado.",release:"Liberar somente uma reserva anterior ao envio? Reservas que já possam ter enviado uma mensagem permanecem bloqueadas."};
+  async function load(){data=await rpc("list");draw();}
+  function ask(op,id){
+    confirm={op,id};const row=data.solicitacoes.find(x=>x.id===id);
+    confirmation.innerHTML='<div class="finance-card"><p>'+esc(prompts[op])+'</p>'+
+      (op==="reconcile"?'<label>Mensagem agrupada<input data-cg-message type="text" value="'+esc(row?.agrupada||"")+'" autocomplete="off"></label>':"")+
+      '<div class="finance-actions">'+button("back","Voltar")+button("confirm","Confirmar")+'</div></div>';
+  }
+  overlay.addEventListener("click",async ev=>{
+    const b=ev.target.closest("[data-cg-op]");if(!b||busy)return;
+    const op=b.dataset.cgOp,id=b.dataset.cgId;
+    if(op==="back"){confirm=null;confirmation.innerHTML="";return;}
+    if(prompts[op]){ask(op,id);return;}
+    if(op!=="refresh"&&op!=="confirm"&&op!=="check")return;
+    const choice=confirm;
+    let mid=confirmation.querySelector("[data-cg-message]")?.value.trim();
+    if(choice?.op==="reconcile"){
+      const match=mid?.match(/^https:\/\/discord\.com\/channels\/1438686157268451420\/1560380190507663360\/([1-9][0-9]{16,19})$/);
+      if(match)mid=match[1];
+      if(!/^[1-9][0-9]{16,19}$/.test(mid||"")){status.textContent="Informe o ID ou link correto da mensagem agrupada.";return;}
+    }
+    if(op==="confirm"&&!choice)return;
+    busy=true;confirm=null;confirmation.innerHTML="";draw();
+    try{
+      if(op==="refresh"){await load();return;}
+      if(op==="check"){
+        checked.clear();const target=data.solicitacoes;
+        for(let i=0;i<target.length;i++){
+          if(!overlay.isConnected)break;
+          status.textContent="Conferindo "+(i+1)+" de "+target.length+"...";
+          const result=await rpc("check",{id:target[i].id});
+          if(!result.ok||result.id!==target[i].id||result.historico_identificado!==true){
+            status.textContent="Histórico exige conferência: "+target[i].nome+" · "+target[i].curso;break;
+          }
+          checked.set(result.id,result.revisao);
+          if(i===target.length-1)status.textContent="Todos os históricos conferidos. Nenhuma publicação realizada.";
+        }
+        await load();return;
+      }
+
+      if(choice.op==="all"){
+        const target=data.solicitacoes.filter(x=>!x.confirmado&&!x.incerto&&!x.reserva_estado);
+        for(let i=0;i<target.length;i++){
+          if(!overlay.isConnected)break;
+          status.textContent="Publicando "+(i+1)+" de "+target.length+"...";
+          const result=await rpc("publish",{id:target[i].id,conferido:true});
+          if(!result.ok){status.textContent=result.message||"Publicação aguardando conferência.";break;}
+          await load();
+          if(i===target.length-1)status.textContent="Publicações concluídas. Confira o Discord.";
+        }
+      }else{
+        let extra={conferido:true};
+        if(choice.id)extra.id=choice.id;
+        if(choice.op==="reconcile")extra.mensagem=mid;
+        const result=await rpc(choice.op,extra);status.textContent=result.message||"Operação concluída.";
+      }
+      if(overlay.isConnected)await load();
+    }catch(err){status.textContent=err.message;try{if(overlay.isConnected)await load();}catch(_){}}
+    finally{busy=false;draw();}
+  });
+  try{await load();}catch(err){status.textContent=err.message;}
 });

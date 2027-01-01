@@ -19,6 +19,7 @@
         <div class="central-user">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg>
           <div class="central-user-copy"><strong id="centralUserName">Identificando funcionário…</strong><small id="centralUserRole"></small></div>
+          <button type="button" id="hpAssistantTeaserOpen" class="hp-assistant-launch" aria-label="Conhecer o assistente SIS-HPSUL" aria-haspopup="dialog" aria-controls="hpAssistantTeaser" title="Assistente SIS-HPSUL"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H7l-3 3V4a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/><path d="M18 7h1a2 2 0 0 1 2 2v12l-4-4h-5a2 2 0 0 1-2-2v-1"/></svg></button>
         </div>
       </header>
       <section class="total-panel" aria-label="Calculadora">
@@ -75,6 +76,26 @@
       <div class="footer-logo footer-logo-aero" aria-hidden="true"><span class="central-aero-frame"><img src="/logo-aeromedico.webp" alt=""></span></div>
     </div>
   </footer>
+
+  <dialog id="hpAssistantTeaser" class="hp-assistant-teaser" aria-labelledby="hpAssistantTeaserTitle">
+    <header class="hp-assistant-header">
+      <span class="hp-assistant-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H7l-3 3V4a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/><path d="M18 7h1a2 2 0 0 1 2 2v12l-4-4h-5a2 2 0 0 1-2-2v-1"/></svg></span>
+      <div class="hp-assistant-heading"><h2 id="hpAssistantTeaserTitle">Assistente SIS-HPSUL</h2><p>Em breve...</p></div>
+      <button type="button" class="hp-assistant-close" id="hpAssistantTeaserClose" aria-label="Fechar apresentação" autofocus>×</button>
+    </header>
+    <div class="hp-assistant-messages" aria-live="polite" aria-relevant="additions text">
+      <div class="hp-assistant-bubble" data-teaser-part hidden><strong>Olá! Eu sou a... humm... 🤔</strong></div>
+      <div class="hp-assistant-bubble" data-teaser-part hidden>Bem, ainda não tenho nome, mas deixa eu te contar um segredo...</div>
+      <div class="hp-assistant-bubble" data-teaser-part hidden>O Diretor vai fazer um evento para escolherem meu nome!</div>
+      <div class="hp-assistant-bubble" data-teaser-part hidden>E, como você clicou aqui, estou contando esse segredo.</div>
+      <div class="hp-assistant-bubble" data-teaser-part hidden><strong>XIIIIIIUUUUU!!! 🤫</strong><br>Mas, por favor, não fale para ele, OK?<br><strong>Até mais!! 💙</strong></div>
+    </div>
+    <footer class="hp-assistant-footer">
+      <span class="hp-assistant-footer-logo"><img src="/logo.png" alt="Hospital do Sul"></span>
+      <span>Hospital do Sul • SIS-HPSUL</span>
+      <span class="hp-assistant-footer-logo"><span class="central-aero-frame"><img src="/logo-aeromedico.webp" alt="Aeromédico"></span></span>
+    </footer>
+  </dialog>
 
   <div class="summary-overlay" id="summaryOverlay" aria-hidden="true" onclick="if(event.target===this)closeSummary()">
     <section class="summary-modal" role="dialog" aria-modal="true" aria-labelledby="summaryTitle">

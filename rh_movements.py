@@ -151,14 +151,19 @@ def exoneration_courses_pending(repo,row):
             raise RepositoryError("Cancelamento de exoneração divergente.")
         ids.append(uuid(data.get("id")))
     if not ids:return []
+    from rh_course_grouped import ENABLED as grouped_enabled
+    filters={} if grouped_enabled else {"discord_publicado_em":"is.null","discord_mensagem_id":"not.is.null"}
     rows=repo._request("rh_solicitacoes_cursos",{"funcionario_discord_id":"eq."+uid,
-        "id":"in.("+",".join(ids)+")","situacao":"eq.cancelado",
-        "discord_publicado_em":"is.null","discord_mensagem_id":"not.is.null",
+        "id":"in.("+",".join(ids)+")","situacao":"eq.cancelado",**filters,
         "select":COURSE_SELECT,"order":"registrado_em.asc,id.asc","limit":100})
     if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=uid or
         r.get("id") not in ids or r.get("situacao")!="cancelado" or r.get("certificado_emitido_em") or
-        not r.get("discord_mensagem_id") for r in rows):
+        (not grouped_enabled and not r.get("discord_mensagem_id")) for r in rows):
         raise RepositoryError("Cursos cancelados não confirmados.")
+    if grouped_enabled:
+        from rh_course_grouped_flow import overlay_rows
+        rows=overlay_rows(repo,rows)
+        rows=[r for r in rows if r.get("discord_mensagem_id") and not r.get("discord_publicado_em")]
     return rows
 
 

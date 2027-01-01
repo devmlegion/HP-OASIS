@@ -247,6 +247,9 @@ def notify(repo,row,actor,certificate=False):
                 final,request_message=notify(repo,final,actor)
                 message+=" "+request_message
             return final,message
+        from rh_course_grouped_flow import route as grouped_route
+        grouped=grouped_route(repo,row)
+        if grouped is not None:return grouped
         try:url=webhook_url("SOLICITACOES_CURSOS")
         except DeliveryError:return row,"Registro salvo. Webhook das solicitações não configurado."
         return deliver(repo,row,lambda r:course_embed(r,course_history(repo,r))[1],publisher=lambda snapshot,payload:publish(snapshot,payload,url=url))
@@ -269,6 +272,10 @@ def notify_exoneration_cancelled(repo,row,actor):
     if row.get("situacao")!="cancelado" or not mid or row.get("certificado_emitido_em"):
         raise DeliveryError("Comunicado de cancelamento não confirmado.")
     separate=bool(row.get("discord_canal_separado"))
+    if separate:
+        from rh_course_grouped_flow import route as grouped_route
+        grouped=grouped_route(repo,row,existing_only=True)
+        if grouped is not None:return grouped
     if not separate and row["curso_codigo"] not in COURSES:
         raise DeliveryError("Canal histórico não confirmado.")
     url=webhook_url("SOLICITACOES_CURSOS" if separate else COURSES[row["curso_codigo"]][1])
@@ -446,6 +453,8 @@ def courses_action(payload,actor,repo=None,current=None):
         rows=repo._request(EFFECTIVE,params)
         if not isinstance(rows,list) or any(r.get("funcionario_discord_id")!=uid or (payload.get("id") is not None and r.get("id")!=identifier(payload["id"])) for r in rows):
             raise RepositoryError("Não foi possível confirmar as solicitações.")
+        from rh_course_grouped_flow import overlay_rows
+        rows=overlay_rows(repo,rows)
         return {"identity":identity,"cursos":course_options(repo,uid,available)+[r for r in spec_options if not r["disponivel"]],"hoje":current.astimezone(TZ).date().isoformat(),
             "rows":[course_view(r,current,actor,identity,repo) for r in rows[:PAGE]],"next_offset":offset+PAGE if len(rows)>PAGE else None}
     code=payload.get("curso")
@@ -518,11 +527,15 @@ def instructor_page(repo,params,selection,build,uid,direction,target=None):
         if not isinstance(rows,list) or any(r.get("curso_codigo") not in selection or
                 (target is not None and r.get("id")!=target) for r in rows):
             raise RepositoryError("Não foi possível confirmar as solicitações do curso.")
+        from rh_course_grouped_flow import overlay_rows
+        rows=overlay_rows(repo,rows)
         return [build(r) for r in rows[:PAGE]],(page+PAGE if len(rows)>PAGE else None),bool(rows)
     for _ in range(3):
         rows=repo._request(EFFECTIVE,{**params,"offset":cursor,"limit":PAGE+1})
         if not isinstance(rows,list) or len(rows)>PAGE+1 or any(r.get("curso_codigo") not in selection for r in rows):
             raise RepositoryError("Não foi possível confirmar as solicitações do curso.")
+        from rh_course_grouped_flow import overlay_rows
+        rows=overlay_rows(repo,rows)
         for i,r in enumerate(rows[:PAGE]):
             view=build(r)
             cursor+=1
