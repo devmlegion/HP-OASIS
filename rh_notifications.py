@@ -5,7 +5,7 @@ from rh_specializations import SPECIALIZATIONS, institutional_courses
 
 KINDS={"curso_solicitado","curso_agendado","curso_reagendamento_proposto",
        "curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado",
-       "curso_recusado","curso_aprovado","curso_reprovado","curso_certificado_emitido","especializacao_estagio_solicitado","especializacao_supervisor_designado","especializacao_estagio_aceito","especializacao_laudo_enviado"}
+       "curso_recusado","curso_aprovado","curso_reprovado","curso_certificado_emitido","especializacao_estagio_solicitado","especializacao_supervisor_designado","especializacao_estagio_aceito","especializacao_laudo_enviado","especializacao_prova_disponivel","especializacao_resultado_teorico"}
 DESTINATIONS={"aluno","instrutor","direcao"}
 COUNTS=("total","aluno","instrutor","direcao","pendentes_acao","formacao_staff","especializacao_staff")
 OPERATIONAL={"aeromedico","socorrista","gam"}
@@ -57,7 +57,7 @@ def consult(repo,actor,offset=0,limit=20,kind="all",course="",group="todos",dest
     permission=scope(actor,repo)
     params={**permission,"p_offset":offset,"p_limite":limit,"p_tipo":kind,"p_curso":course,
             "p_grupo":group,"p_destino":destination}
-    data=repo._request("rpc/hp_rh_notificacoes_cursos_grupo_v1",payload=params)
+    data=repo._request("rpc/hp_rh_notificacoes_cursos_grupo_v2",payload=params)
     def invalid():raise RepositoryError("Não foi possível consultar as notificações.")
     if not isinstance(data,dict) or any(type(data.get(k)) is not int or data[k]<0 for k in COUNTS):invalid()
     if sum(data[k] for k in DESTINATIONS)!=data["total"] or data["pendentes_acao"]>data["total"]:invalid()
@@ -92,6 +92,11 @@ def consult(repo,actor,offset=0,limit=20,kind="all",course="",group="todos",dest
         if nid in seen:invalid()
         seen.add(nid)
         safe.append({k:r.get(k) for k in ("id","solicitacao_id","formacao_id","tipo","curso_codigo","curso","funcionario_nome","funcionario_id_cidade","autor_nome","horario_em","registrado_em","destino","exige_acao")})
+        if r["tipo"]=="especializacao_resultado_teorico":
+            score=r.get("acertos_teoricos")
+            if r["destino"]!="aluno" or not r["exige_acao"] or type(score) is not int or not 0<=score<=10:invalid()
+            safe[-1]["acertos_teoricos"]=score
+        if r["tipo"]=="especializacao_prova_disponivel" and (r["destino"]!="aluno" or not r["exige_acao"]):invalid()
         if r["tipo"]=="curso_reagendamento_aceito" and isinstance(r.get("instrutor_nome"),str) and r["instrutor_nome"].strip():
             safe[-1]["instrutor_nome"]=r["instrutor_nome"]
     cancelled=[n["id"] for n in safe if n["tipo"]=="curso_cancelado"]
@@ -105,7 +110,7 @@ def consult(repo,actor,offset=0,limit=20,kind="all",course="",group="todos",dest
 
 
 def acknowledge(repo,actor,value):
-    result=repo._request("rpc/hp_rh_notificacoes_cursos_ciente_v2",payload={**scope(actor,repo),"p_id":identifier(value)})
+    result=repo._request("rpc/hp_rh_notificacoes_cursos_ciente_v3",payload={**scope(actor,repo),"p_id":identifier(value)})
     if type(result) is not bool:raise RepositoryError("Não foi possível confirmar a leitura.")
     if not result:raise ValueError("Notificação indisponível ou aguardando uma ação.")
     return {"ok":True}
