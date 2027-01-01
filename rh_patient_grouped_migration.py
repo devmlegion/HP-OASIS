@@ -225,7 +225,7 @@ def migration_action(payload,actor,repo=None,*,opener=safe_open):
             data["p_documento"]=ref
             rpc="hp_paciente_agrupado_legado_v1"
         elif source=="legado":
-            if mid!=HELOISA_LEGACY or ref!=mid:
+            if details["message_id"]!=HELOISA_LEGACY or ref!=details["message_id"]:
                 raise ValueError("Origem historica divergente.")
             rpc="hp_paciente_agrupado_legado_heloisa_v1"
         else:
