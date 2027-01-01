@@ -2943,23 +2943,28 @@ document.addEventListener("click", async event=>{
   const labels={psicologia:"Psicologia",pediatria:"Pediatria",segunda_via:"Segunda via"};
   const rpc=async (action,fields={})=>(await documentControlRequest({action:"patient_grouped_migration_"+action,...fields})).json();
   function draw(){
+    const button=(mid,op,label,primary=false)=>'<button type="button" class="finance-button'+(primary?' primary':'')+'" data-mig-op="'+op+'" data-mid="'+mid+'" '+(busy?"disabled":"")+'>'+label+'</button>';
     list.innerHTML=Array.from(states,([mid,x])=>'<article class="finance-card"><b>'+escapeHTML(labels[x.grupo]||x.grupo)+'</b><div class="finance-muted">'+escapeHTML(mid)+'</div>'+
       (x.doc?'<p><strong>'+escapeHTML(x.doc.patient)+' | '+escapeHTML(x.doc.patient_id)+'</strong> · '+escapeHTML(x.doc.kind)+'</p><p class="finance-muted">'+escapeHTML(x.doc.doctor)+' · '+escapeHTML(x.doc.file)+'</p>':"")+
-      (x.error?'<p role="status">'+escapeHTML(x.error)+'</p>':"")+
-      '<div class="finance-actions"><button type="button" class="finance-button" data-mig-op="inspect" data-mid="'+mid+'" '+(busy?"disabled":"")+'>Conferir</button>'+
-      (x.doc&&x.match&&!x.job?'<button type="button" class="finance-button" data-mig-op="register" data-mid="'+mid+'" '+(busy?"disabled":"")+'>Registrar PDF</button>':"")+
-      (x.job&&!x.published?'<button type="button" class="finance-button primary" data-mig-op="publish" data-mid="'+mid+'" '+(busy?"disabled":"")+'>Publicar agrupamento</button>':"")+
-      (x.published?'<span>✓ Publicado</span>':x.job?'<span>✓ PDF preservado</span>':"")+'</div></article>').join("");
+      (x.error?'<p role="alert">'+escapeHTML(x.error)+'</p>':"")+
+      (x.message?'<p role="status">'+escapeHTML(x.message)+'</p>':"")+
+      (x.confirm?'<p>'+ (x.confirm==="register"?'Confirma que o PDF histórico corresponde a este paciente?':'Confirma a publicação agrupada? A mensagem antiga continuará intacta.')+'</p><div class="finance-actions">'+
+        button(mid,"cancel","Voltar")+button(mid,"confirm-"+x.confirm,x.confirm==="register"?"Confirmar registro":"Confirmar publicação",true)+'</div>':
+        '<div class="finance-actions">'+button(mid,"inspect","Conferir")+
+        (x.doc&&x.match&&!x.job?button(mid,"register","Registrar PDF"):"")+
+        (x.job&&!x.published&&!x.uncertain?button(mid,"publish","Publicar agrupamento",true):"")+
+        (x.published?'<span>✓ Publicado</span>':x.job?'<span>✓ PDF preservado</span>':"")+'</div>')+'</article>').join("");
     all.disabled=busy;
   }
   async function inspect(mid,x){
+    x.confirm=null;
     try{const r=await rpc("inspect",{mensagem:mid});x.doc=r.documento;x.match=!!r.referencia;
-      x.error=r.conferencia_necessaria?"Sem vínculo confirmado. Não será publicado.":"";}
+      x.error=r.conferencia_necessaria?"Sem vínculo confirmado. Não será publicado.":"";if(!x.job)x.message="";}
     catch(err){x.error=err.message;x.doc=null;x.match=false;}
   }
-  async function run(task){
+  async function run(task,x){
     if(busy)return;busy=true;draw();
-    try{await task();}catch(err){status.textContent=err.message;}
+    try{await task();}catch(err){if(x){x.error=err.message;x.message="";}status.textContent=err.message;}
     finally{busy=false;draw();}
   }
   all.addEventListener("click",()=>run(async()=>{
@@ -2969,20 +2974,31 @@ document.addEventListener("click", async event=>{
   }));
   list.addEventListener("click",e=>{
     const b=e.target.closest("[data-mig-op]");if(!b||busy)return;
-    const mid=b.dataset.mid,x=states.get(mid);if(!x)return;
-    run(async()=>{
-      if(b.dataset.migOp==="inspect"){await inspect(mid,x);return;}
-      if(b.dataset.migOp==="register"&&x.doc&&x.match){
-        if(!confirm("Confirma que o documento histórico corresponde ao paciente "+x.doc.patient+" | "+x.doc.patient_id+"?"))return;
+    const mid=b.dataset.mid,op=b.dataset.migOp,x=states.get(mid);if(!x)return;
+    if(op==="cancel"){x.confirm=null;draw();return;}
+    if((op==="register"&&x.doc&&x.match&&!x.job)||(op==="publish"&&x.job&&!x.published&&!x.uncertain)){
+      for(const state of states.values())state.confirm=null;
+      x.confirm=op;draw();return;
+    }
+    if(op==="inspect"){run(()=>inspect(mid,x),x);return;}
+    if(op==="confirm-register"&&x.confirm==="register"&&x.doc&&x.match&&!x.job){
+      x.confirm=null;x.error="";x.message="Registrando o PDF original…";
+      run(async()=>{
         const r=await rpc("register",{mensagem:mid,sha256:x.doc.sha256,conferido:true});
-        x.job=r.registro.id;x.error="";status.textContent=r.message;return;
-      }
-      if(b.dataset.migOp==="publish"&&x.job){
-        if(!confirm("Publicar o PDF preservado no agrupamento? A mensagem antiga continuará intacta."))return;
-        const r=await rpc("publish",{envio:x.job,conferido:true});
-        x.published=r.ok===true;x.error=r.ok?"":r.message;status.textContent=r.message;
-      }
-    });
+        if(!r.registro?.id)throw new Error("Registro não confirmado. Confira antes de tentar novamente.");
+        x.job=r.registro.id;x.message=r.message;status.textContent=r.message;
+      },x);return;
+    }
+    if(op==="confirm-publish"&&x.confirm==="publish"&&x.job&&!x.published&&!x.uncertain){
+      x.confirm=null;x.error="";x.message="Publicando agrupamento…";
+      run(async()=>{
+        try{
+          const r=await rpc("publish",{envio:x.job,conferido:true});
+          x.published=r.ok===true;x.uncertain=!x.published&&r.retryable!==true;
+          x.error=x.published?"":r.message;x.message=x.published?r.message:"";status.textContent=r.message;
+        }catch(err){x.uncertain=true;throw new Error("Publicação não confirmada. Verifique o Discord e a Direção antes de tentar novamente. "+err.message);}
+      },x);
+    }
   });
   try{const r=await rpc("list");for(const row of r.mensagens)states.set(row.id,{grupo:row.grupo});draw();}
   catch(err){status.textContent=err.message;all.disabled=true;}
