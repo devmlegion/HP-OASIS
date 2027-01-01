@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit, urlunsplit, urlencode, unquote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from uuid import UUID
-from rh_patient_grouped import CHANNELS, GROUPS, ICONS, Document, Page, attachment_payload, validate_receipt, snowflake
+from rh_patient_grouped import CHANNELS, GROUPS, ICONS, Document, Page, attachment_payload, validate_receipt, snowflake, named_page
 
 GROUP_WEBHOOK = {"psicologia":"PSICOLOGIA","pediatria":"PEDIATRIA","obstetricia":"OBSTETRICIA","exames":"LABORATORIO","segunda_via":"RH"}
 GUILD = "1438686157268451420"
@@ -56,7 +56,7 @@ def decode_page(rows, number, mid):
     if not isinstance(rows,list) or not 1<=len(rows)<=10: raise ValueError("Página inválida.")
     docs=[]
     for row in rows:
-        d=Document(**{f.name:(datetime.fromisoformat(row[f.name].replace("Z","+00:00")) if f.name=="issued" else row[f.name]) for f in fields(Document)})
+        d=Document(**{f.name:(datetime.fromisoformat(row[f.name].replace("Z","+00:00")) if f.name=="issued" else row[f.name]) for f in fields(Document) if f.name!="display_filename"})
         d.validate()
         docs.append(d)
     return Page(number,mid,tuple(docs))
@@ -77,7 +77,7 @@ def visual_settings():
     return base,logo
 
 def render_payload(reservation,page,*,visual=None):
-    from discord_documents import DOCS, DOCUMENT_COLOR, PSYCHOLOGY_COLORS, _plain_text, document_components, message_content, TZ
+    from discord_documents import DOCS, DOCUMENT_COLOR, document_color, _plain_text, document_components, message_content, TZ
     rows=reservation["planejado"]
     attachments=attachment_payload(page)
     if reservation["destino"]=="segunda_via":
@@ -91,7 +91,7 @@ def render_payload(reservation,page,*,visual=None):
     components=[{"type":10,"content":header}]
     for row,d in zip(rows,page.docs):
         title=DOCS[d.kind][1]
-        color=PSYCHOLOGY_COLORS.get(title,DOCUMENT_COLOR)
+        color=document_color(d.kind,d.second)
         if d.second:title="2ª Via - "+title
         text=f"**{title}**\n**Médico responsável:** {_plain_text(row['details']['doctor'])}\n**Emissão:** {_plain_text(row['details']['issued'])}"
         components.extend([
@@ -99,9 +99,11 @@ def render_payload(reservation,page,*,visual=None):
             {"type":13,"file":{"url":"attachment://"+d.filename}},
             {"type":12,"items":[{"media":{"url":f"{base}/grouped-bars/{color:06x}.png"},"description":"Identificação visual do documento"}]}
         ])
-    components.append({"type":10,"content":f"-# {logo} Hospital do Sul • SIS-HPSUL"})
-    # All external decorative media use URLs, not additional PDF/attachment slots.
-    return {"flags":32768,"components":components,"attachments":attachments,"allowed_mentions":{"parse":[]}}
+    components.append({"type":10,"content":f"-# {logo} *Hospital do Sul • SIS-HPSUL*"})
+    # A native container restores the familiar proportions without a side
+    # accent. The approved color stripes remain under each individual PDF.
+    # All decorative media use URLs, not additional attachment slots.
+    return {"flags":32768,"components":[{"type":17,"components":components}],"attachments":attachments,"allowed_mentions":{"parse":[]}}
 
 def file_receipt(result):
     """Discord Components V2 may represent files in components rather than the
@@ -164,8 +166,16 @@ def deliver(reservation,pdf,job,url,settle,*,opener=safe_open,visual=None):
         if mid:
             old=decode_page(reservation["anterior"],page.number,mid)
             old_result=file_receipt(decode_response(opener,Request(base+"/messages/"+mid,headers={"User-Agent":"HP-OASIS-RP/1.0"}),10))
+            retained={a["id"]:a["filename"] for a in old_result["attachments"]}
+            if set(retained)!={d.attachment for d in old.docs}:
+                raise ValueError("Anexos anteriores divergentes.")
+            old=named_page(old,retained)
             if validate_receipt(old,old_result)!=old:
                 raise ValueError("Publicação anterior não confirmada.")
+            page=named_page(page,retained)
+        else:
+            page=named_page(page)
+        pending=[d for d in page.docs if d.attachment is None]
         payload=render_payload(reservation,page,visual=visual)
         req=request_for(base,mid,payload,pdf,pending[0].filename)
     except Exception:
@@ -175,7 +185,10 @@ def deliver(reservation,pdf,job,url,settle,*,opener=safe_open,visual=None):
     try:
         raw=decode_response(opener,req)
         if dest=="agrupado":
-            sent=payload["components"]; received=raw.get("components") or []
+            roots=raw.get("components") or []
+            if len(roots)!=1 or roots[0].get("type")!=17 or roots[0].get("accent_color") is not None:
+                raise ValueError("Contêiner visual não confirmado.")
+            sent=payload["components"][0]["components"]; received=roots[0].get("components") or []
             if [c["type"] for c in sent]!=[c.get("type") for c in received]:
                 raise ValueError("Componentes visuais não confirmados.")
             for a,b in zip(sent,received):

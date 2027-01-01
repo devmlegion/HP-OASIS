@@ -12,7 +12,12 @@ TZ=ZoneInfo("America/Sao_Paulo")
 
 MAX_PDF_BYTES=4_000_000
 DOCUMENT_COLOR=0x95A5A6
-PSYCHOLOGY_COLORS={"Laudo Psicológico - Adoção":0x36A269,"Laudo Psicológico - Porte de Armas":0xE58A3B,"Laudo Psicológico - Jovem Aprendiz":0x3983C9}
+DOCUMENT_COLORS={
+ "PSICOLOGIA":0xC3A452,
+ "OBSTETRICIA":0xA28EB2,
+ "PEDIATRIA":0x9BBACB,
+ "LABORATORIO":0x659B91,
+}
 COMPONENTS_V2=32768
 DOCS={
  "pre_cirurgica":("PSICOLOGIA","Laudo Psicológico - Avaliação Pré-Cirúrgica"),
@@ -36,6 +41,11 @@ DOCS={
 }
 SECOND={"adoption","apprentice","birth","vaccination"}
 TRAINING={"trainingAero","trainingSoc","trainingGam"}
+
+def document_color(key,second=False):
+    """The official PDF's specialty determines its color, not the destination.
+    Every second copy and administrative document remains gray."""
+    return DOCUMENT_COLOR if second else DOCUMENT_COLORS.get(DOCS[key][0],DOCUMENT_COLOR)
 
 class DeliveryError(Exception):
     pass
@@ -234,12 +244,13 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen,*,repo=None):
     if grouped_enabled:
         from rh_patient_grouped_delivery import publish
         return publish(actor,unseal(config,ticket,"pdf_ticket"),pdf,repo)
+    signed=unseal(config,ticket,"pdf_ticket")
     url=components_url(webhook_url(channel))
     boundary="hp_"+secrets.token_hex(18)
     ascii_title=unicodedata.normalize("NFKD",title).encode("ascii","ignore").decode("ascii")
     filename=re.sub(r"[^A-Za-z0-9]+","-",ascii_title).strip("-").lower()+".pdf"
     content=message_content(title,details,datetime.now(TZ),channel in ("AEROMEDICO","SOCORRISTA","GAM"))
-    payload=document_components(content,[{"id":0,"filename":filename}],color=PSYCHOLOGY_COLORS.get(title,DOCUMENT_COLOR) if channel=="PSICOLOGIA" else DOCUMENT_COLOR)
+    payload=document_components(content,[{"id":0,"filename":filename}],color=document_color(signed["key"],signed["second"]))
     body=(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
         +json.dumps(payload,ensure_ascii=False).encode()+b"\r\n"
@@ -249,7 +260,6 @@ def send_pdf(config,actor,ticket,pdf,opener=urlopen,*,repo=None):
     req=Request(url,data=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}","User-Agent":"HP-OASIS-RP/1.0"},method="POST")
     # A persisted reservation prevents parallel clicks and replays of a signed PDF ticket.
     # Never retry automatically if Discord may have received the original request.
-    signed=unseal(config,ticket,"pdf_ticket")
     claim=signed.get("emission") or hashlib.sha256((actor["discord_id"]+":"+hashlib.sha256(pdf).hexdigest()).encode()).hexdigest()
     from rh_availability import document_keys
     keys=document_keys(signed["key"],signed["second"],details)

@@ -3,7 +3,7 @@
 Only a committed snapshot may be passed to plan(). The future DB reservation
 must serialize changes per patient/specialty before calling any webhook.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from uuid import UUID
 import re
@@ -26,6 +26,15 @@ GROUPS = {
 }
 ICONS = {"psicologia":"🧠","pediatria":"👶","obstetricia":"🤰","exames":"🔬"}
 MAX_ATTACHMENTS = 10
+PDF_NAMES = {
+    "adoption":"laudo-psicologico-adocao", "weapons":"laudo-psicologico-porte-de-armas",
+    "apprentice":"laudo-psicologico-jovem-aprendiz", "pre_cirurgica":"laudo-psicologico-avaliacao-pre-cirurgica",
+    "vaccination":"carteira-de-vacinacao", "birth":"laudo-de-nascimento",
+    "pregnancyTest":"teste-de-gravidez", "ultra3":"ultrassom-3-meses",
+    "ultra6":"ultrassom-6-meses", "gestante":"carteirinha-da-gestante",
+    "blood":"exame-de-sangue", "urine":"exame-de-urina", "dna":"teste-de-dna",
+    "amniocentesis":"amniocentese", "toxoplasmosis":"toxoplasmose",
+}
 
 def snowflake(value):
     return isinstance(value,str) and bool(re.fullmatch(r"[1-9][0-9]{16,19}",value)) and int(value)<2**64
@@ -41,6 +50,7 @@ class Document:
     sha256: str
     second: bool = False
     attachment: str | None = None
+    display_filename: str | None = field(default=None, compare=False)
 
     def validate(self):
         if GROUPS.get(self.kind)!=self.group or not re.fullmatch(r"[1-9][0-9]{0,29}",self.patient):
@@ -55,8 +65,22 @@ class Document:
             raise ValueError("Anexo inválido.")
 
     @property
-    def filename(self):
+    def base_filename(self):
+        return ("2a-via-" if self.second else "")+PDF_NAMES[self.kind]
+
+    @property
+    def legacy_filename(self):
         return f"{self.kind.lower()}-{self.job}.pdf"
+
+    @property
+    def filename(self):
+        return self.display_filename or self.base_filename+".pdf"
+
+    def accepts_filename(self, name):
+        # Recognize the exact former internal filename as well as numbered
+        # friendly names. Never select a retained PDF by its name alone.
+        return isinstance(name,str) and (name==self.legacy_filename or
+            bool(re.fullmatch(re.escape(self.base_filename)+r"(?:-[2-9]|-10)?[.]pdf",name)))
 
 @dataclass(frozen=True)
 class Page:
@@ -119,10 +143,39 @@ def plan(patient,group,pages,incoming,*,unresolved=False):
     docs=tuple(incoming if d==old else d for d in page.docs)
     return Plan("replace",replace(page,docs=docs),page)
 
+def named_page(page, retained=None):
+    """Keep the exact name of each previously confirmed attachment ID.
+    Allocate readable, unique names for newly uploaded PDFs on this page."""
+    retained=retained or {}
+    names=set()
+    result=[]
+    for d in page.docs:
+        if d.attachment is None: continue
+        name=retained.get(d.attachment,d.filename)
+        if not d.accepts_filename(name) or name in names:
+            raise ValueError("Nome do PDF anterior divergente.")
+        names.add(name)
+    for d in page.docs:
+        if d.attachment is not None:
+            name=retained.get(d.attachment,d.filename)
+        else:
+            name=d.base_filename+".pdf"
+            n=2
+            while name in names and n<=MAX_ATTACHMENTS:
+                name=f"{d.base_filename}-{n}.pdf"
+                n+=1
+            if name in names: raise ValueError("Nome de PDF duplicado.")
+            names.add(name)
+        result.append(replace(d,display_filename=name))
+    return replace(page,docs=tuple(result))
+
+
 def attachment_payload(page):
     """All retained Discord attachment IDs must be included explicitly on PATCH."""
     if page is None or not 1<=len(page.docs)<=MAX_ATTACHMENTS:
         raise ValueError("Página inválida.")
+    if len({d.filename for d in page.docs})!=len(page.docs):
+        raise ValueError("Nomes de PDFs duplicados.")
     pending=[d for d in page.docs if d.attachment is None]
     if len(pending)!=1: raise ValueError("Uma única alteração por reserva.")
     return [{"id":d.attachment if d.attachment is not None else 0,"filename":d.filename}
