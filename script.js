@@ -50,6 +50,81 @@ const data = [
 let hpClinicalPending=0;
 let hpAvailability=new Set(),hpAvailabilityLoaded=false,hpAvailabilityBusy=false,hpAvailabilityAdminBusy=false,hpAvailabilitySequence=0;
 let hpDocumentPerms={};
+let hpAwardCurrent=null,hpAwardCanManage=false,hpAwardRequest=null;
+function hpAwardName(d){
+  const name=String(d?.nome||"").trim(),id=String(d?.id_cidade||"").trim();
+  return id&&!name.endsWith("| "+id)?name+" | "+id:name;
+}
+function hpAwardMonth(d){
+  const value=new Date(d.mes_referencia+"T12:00:00-03:00");
+  return new Intl.DateTimeFormat("pt-BR",{month:"long",year:"numeric",timeZone:"America/Sao_Paulo"}).format(value);
+}
+function syncMonthlyAwardVisibility(){
+  const el=document.getElementById("hpMonthlyAward");
+  if(!el)return;
+  el.hidden=!hpAwardCurrent||hpAwardCurrent.oculto||selectedCategoryIndex!==null;
+  if(!el.hidden){
+    const monthDate=new Date(hpAwardCurrent.mes_referencia+"T12:00:00-03:00");
+    const monthLabel=new Intl.DateTimeFormat("pt-BR",{month:"long",timeZone:"America/Sao_Paulo"}).format(monthDate).toUpperCase();
+    const shortMonth=new Intl.DateTimeFormat("pt-BR",{month:"short",timeZone:"America/Sao_Paulo"}).format(monthDate).replace(/\./g,"").toUpperCase();
+    const year=hpAwardCurrent.mes_referencia.slice(0,4);
+    document.getElementById("hpAwardMonth").textContent="DESTAQUE DO MÊS · "+monthLabel+" "+year;
+    document.getElementById("hpAwardMonthCompact").textContent="DESTAQUE DO MÊS · "+shortMonth+"/"+year;
+    document.getElementById("hpAwardName").textContent=hpAwardName(hpAwardCurrent);
+  }
+}
+function applyMonthlyAward(d){
+  const changed=hpAwardCanManage!==(d.gerenciar===true);
+  hpAwardCanManage=d.gerenciar===true;hpAwardCurrent=d.destaque||null;
+  syncMonthlyAwardVisibility();
+  if(changed&&data[selectedCategoryIndex]?.administration)renderCatalog();
+}
+async function refreshMonthlyAward(){
+  if(hpAwardRequest||document.hidden||location.pathname!=="/painel")return;
+  hpAwardRequest=(async()=>{try{
+    const d=await (await documentControlRequest({action:"monthly_award_get"})).json();applyMonthlyAward(d);
+  }catch(e){/* Optional tribute never blocks the calculator or other services. */}})();
+  try{await hpAwardRequest;}finally{hpAwardRequest=null;}
+}
+function monthlyAwardCard(){
+  return hpAwardCanManage?'<button type="button" class="specialty-card" data-monthly-award><span class="specialty-card-icon">'+categoryIcon("trophy")+'</span><span class="specialty-card-copy"><strong>Destaque do mês</strong><small>Consultar histórico e visibilidade</small></span><span class="specialty-card-arrow">→</span></button>':"";
+}
+async function openMonthlyAwardAdmin(){
+  if(!hpAwardCanManage)return;
+  const overlay=documentControlModal("Destaque do mês","Exclusivo do Diretor",'<div data-award-admin-list></div><p role="status" data-award-admin-status></p>');
+  const list=overlay.querySelector("[data-award-admin-list]"),status=overlay.querySelector("[data-award-admin-status]");
+  let busy=false;
+  async function load(payload){
+    if(busy)return;busy=true;status.textContent="Consultando…";list.querySelectorAll("button").forEach(b=>b.disabled=true);
+    try{
+      const d=await (await documentControlRequest(payload)).json();if(documentControlOverlay!==overlay)return;
+      if(!d.gerenciar)throw new Error("Acesso não autorizado.");
+      applyMonthlyAward(d);
+      const current=d.destaque;if(!current){list.textContent="Nenhum destaque mensal registrado.";return;}
+      const row=document.createElement("section");row.className="finance-card";
+      const title=document.createElement("strong");title.textContent=hpAwardName(current);
+      const month=document.createElement("p");month.textContent=hpAwardMonth(current)+" · "+(current.oculto?"Oculto":"Visível");
+      const b=document.createElement("button");b.type="button";b.className="patient-submit-btn";b.textContent=current.oculto?"Restaurar homenagem":"Ocultar homenagem";
+      b.addEventListener("click",()=>{
+        if(busy)return;b.disabled=true;
+        const confirm=document.createElement("div");confirm.className="patient-form-actions";
+        const cancel=document.createElement("button"),ok=document.createElement("button");
+        cancel.type=ok.type="button";cancel.className="patient-cancel-btn";ok.className="patient-submit-btn";
+        cancel.textContent="Voltar";ok.textContent=current.oculto?"Confirmar restauração":"Confirmar ocultação";
+        cancel.addEventListener("click",()=>{confirm.remove();b.disabled=false;});
+        ok.addEventListener("click",()=>load({action:"monthly_award_visibility",month:current.mes_referencia,hidden:!current.oculto}));
+        confirm.append(cancel,ok);row.append(confirm);
+      });
+      row.append(title,month,b);list.replaceChildren(row);
+      const heading=document.createElement("h3");heading.textContent="Histórico";list.append(heading);
+      (d.historico||[]).forEach(h=>{const item=document.createElement("div");item.className="finance-card";item.textContent=hpAwardMonth(h)+" · "+hpAwardName(h);list.append(item);});
+      status.textContent="";
+    }catch(e){if(documentControlOverlay===overlay)status.textContent=e.message;}
+    finally{busy=false;if(documentControlOverlay===overlay)list.querySelectorAll("button").forEach(b=>b.disabled=false);}
+  }
+  await load({action:"monthly_award_history"});
+}
+
 const hpCourses = typeof HP_COURSES === "undefined" ? [] : HP_COURSES;
 const hpCourseDirection=typeof HP_RH_DIRECTION!=="undefined"?HP_RH_DIRECTION:typeof HP_SIGNATURE_ROLES!=="undefined"&&HP_SIGNATURE_ROLES.some(r=>["director","directress"].includes(r));
 if (hpCourses.length||hpCourseDirection) data.push({category:"Formação e Certificação",icon:"graduationCap",access:hpCourses.length?"APENAS INSTRUTORES":"DIREÇÃO",courses:hpCourses,specialties:[],items:[]});
@@ -58,11 +133,28 @@ const hpFinancialAccess = typeof HP_ACCESS_LEVEL !== "undefined" && ["admin","ph
 const hpDirectionAccess = hpFinancialAccess && HP_ACCESS_LEVEL==="admin" && typeof HP_SIGNATURE_ROLES!=="undefined" && HP_SIGNATURE_ROLES.some(r=>["director","directress"].includes(r));
 if(hpDirectionAccess) data.push({category:"Painel Administrativo",icon:"settings",administration:true,access:"APENAS DIREÇÃO",items:[]});
 const quantities = {};
+const hpCopyItems = {"birth":"2ª Via Laudo de Nascimento","apprentice":"2ª Via Laudo Psicológico – Jovem Aprendiz","adoption":"2ª Via Laudo Psicológico – Adoção","vaccination":"2ª Via Carteira de Vacinação"};
+const hpCopyNames=new Set(Object.values(hpCopyItems));
+let hpCopyPending=[],hpCopyPendingLoaded=false,hpCopyPendingRequest=null;
+async function refreshCopyPendings(){
+  if(hpDocumentPerms.segunda_via_documentos!==true||!hpFinancialAccess)return;
+  if(hpCopyPendingRequest)return hpCopyPendingRequest;
+  hpCopyPendingRequest=(async()=>{
+    try{
+      const r=await financialRequest({action:"second_copy_pending"});
+      if(!Array.isArray(r.rows)||r.rows.some(x=>!hpCopyNames.has(x.nome)||typeof x.documento_id!=="string")||new Set(r.rows.map(x=>x.documento_id)).size!==r.rows.length)throw new Error("Pendências inválidas");
+      if(catalogLocked()||hpDocumentPerms.segunda_via_documentos!==true)return;
+      const changed=JSON.stringify(hpCopyPending)!==JSON.stringify(r.rows);
+      hpCopyPending=r.rows;hpCopyPendingLoaded=true;if(changed)render();
+    }catch(e){hpCopyPendingLoaded=false;}
+  })();
+  try{await hpCopyPendingRequest;}finally{hpCopyPendingRequest=null;}
+}
 let catalogSnapshot=null, catalogLoading=false, catalogFailure="", saleUncertain=false;
 let catalogRate=hpFinancialAccess?null:30;
 const catalogReady=()=>!hpFinancialAccess||catalogSnapshot!==null;
 const cents=v=>Math.round(Number(v)*100);
-const orderHasItems=()=>Object.values(quantities).some(q=>q>0);
+const orderHasItems=()=>hpCopyPending.length>0||Object.values(quantities).some(q=>q>0);
 const catalogLocked=()=>financeSaleBusy||saleUncertain;
 async function financialRequest(payload){
   const r=await fetch("/api/repasse",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
@@ -86,10 +178,10 @@ function applyCatalogSnapshot(d){
   catalogSnapshot=d;catalogRate=d.percentual_repasse;catalogFailure="";
 }
 async function refreshCatalog(force=false){
-  if(!hpFinancialAccess||catalogLoading||catalogLocked()||(!force&&orderHasItems()))return false;
+  if(!hpFinancialAccess||catalogLoading||catalogLocked()||(!force&&catalogSnapshot&&orderHasItems()))return false;
   const oldVersion=catalogSnapshot?.versao,oldFailure=catalogFailure;
   catalogLoading=true;
-  try{const d=await financialRequest({action:"catalog"});if(catalogLocked()||(!force&&orderHasItems()))return false;applyCatalogSnapshot(d);return true;}
+  try{const d=await financialRequest({action:"catalog"});if(catalogLocked()||(!force&&catalogSnapshot&&orderHasItems()))return false;applyCatalogSnapshot(d);return true;}
   catch(e){catalogSnapshot=null;catalogRate=null;catalogFailure="Catálogo indisponível. Tente atualizar.";return false;}
   finally{catalogLoading=false;syncCatalogNotice();if(force||oldVersion!==catalogSnapshot?.versao||oldFailure!==catalogFailure)render();}
 }
@@ -374,7 +466,7 @@ function applyAvailability(d){
   const next=new Set(d.bloqueados),changed=!hpAvailabilityLoaded||next.size!==hpAvailability.size||[...next].some(k=>!hpAvailability.has(k));
   hpAvailability=next;hpAvailabilityLoaded=true;
   const removed=[];
-  if(!catalogLocked())for(const item of allItems())if(quantityOf(item.name)>0&&blockedItem(item.name)){quantities[item.name]=0;removed.push(item.name);}
+  if(!catalogLocked())for(const item of allItems())if(!hpCopyNames.has(item.name)&&quantityOf(item.name)>0&&blockedItem(item.name)){quantities[item.name]=0;removed.push(item.name);}
   if(changed||removed.length)render();
   if(removed.length)alert("Serviços temporariamente bloqueados pela Direção e retirados do pedido: "+removed.join(", ")+".");
 }
@@ -386,11 +478,11 @@ async function refreshAvailability(){
   finally{hpAvailabilityBusy=false;}
 }
 function quantityOf(name) {
-  return quantities[name] || 0;
+  return hpCopyNames.has(name)?hpCopyPending.filter(r=>r.nome===name).length:(quantities[name]||0);
 }
 
 function changeQuantity(name, amount) {
-  if (catalogLocked() || !catalogReady() || catalogLoading || !hpAvailabilityLoaded || blockedItem(name)) return;
+  if (hpCopyNames.has(name) || catalogLocked() || !catalogReady() || catalogLoading || !hpAvailabilityLoaded || blockedItem(name)) return;
   const next=Math.max(0,quantityOf(name)+amount);
   if(next>100000)return;
   const item=allItems().find(i=>i.name===name);
@@ -414,6 +506,7 @@ function updateTotal() {
 
 function categoryIcon(type) {
   const paths = {
+    trophy: '<path d="M8 3h8v7a4 4 0 0 1-8 0V3ZM8 5H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 3v4m-4 3h8m-6-3h4v3"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="8"/>',
     bandage: '<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M7 7v10M17 7v10"/><rect x="9" y="9" width="6" height="6" rx=".7"/><path d="M10.5 10.5h.01M13.5 10.5h.01M10.5 13.5h.01M13.5 13.5h.01"/>',
     pill: '<path d="M10.5 20.5a5 5 0 0 1-7.07-7.07l7.07-7.07a5 5 0 0 1 7.07 7.07L10.5 20.5Z"/><path d="m8 10 6 6"/>',
@@ -490,6 +583,10 @@ function renderWorkspaceContent() {
     rhLoadPermissions();
     return;
   }
+  if(category.category==="Documentos HP"){
+    categoryWorkspace.innerHTML='<div class="workspace-heading"><div><h1>'+categoryIcon(category.icon)+escapeHTML(categoryDisplayName(category))+'</h1><small class="category-access">'+escapeHTML(category.access)+'</small></div></div>'+secondCopyCards(category);
+    rhLoadPermissions();return;
+  }
   if(category.prontuarios){
     categoryWorkspace.innerHTML=`<div class="workspace-heading"><div><h1>${categoryIcon(category.icon)}${escapeHTML(categoryDisplayName(category))}</h1><small class="category-access">${escapeHTML(category.access)}</small></div></div><div class="specialty-grid">${prontuarioCard()}</div>`;
     rhLoadPermissions();return;
@@ -550,6 +647,7 @@ function renderWorkspace(){
   categoryWorkspace.prepend(back);
 }
 function renderCatalog() {
+  syncMonthlyAwardVisibility();
   const home=selectedCategoryIndex===null||!data[selectedCategoryIndex];
   categorySidebar.hidden=!home;
   categoryWorkspace.hidden=home;
@@ -700,10 +798,6 @@ function getSelectedPatientDocuments(items = allItems().filter(item => quantityO
     if (has("Laudo Psicológico – Jovem Aprendiz")) add("apprentice");
     if (has("Laudo Psicológico – Avaliação Pré-Cirúrgica")) add("pre_cirurgica");
   }
-  if (has("2ª Via Laudo Psicológico – Adoção")) add("adoption",true);
-  if (has("2ª Via Laudo Psicológico – Jovem Aprendiz")) add("apprentice",true);
-  if (has("2ª Via Laudo de Nascimento")) add("birth",true);
-  if (has("2ª Via Carteira de Vacinação")) add("vaccination",true);
   if (has("Consulta ( Pediatra )") && has("Carteira de Vacinação")) add("vaccination");
   if (has("Consulta ( Obstetra )") && has("Teste Beta HCG ( gravidez )")) {add("pregnancyTest");out.at(-1).protocolCode=has("Pré-Natal")?"prenatal":"obstetricia";}
   if (has("Consulta ( Obstetra )") && has("Pré-Natal")) add("prenatal");
@@ -1464,6 +1558,9 @@ function render() {
 }
 
 catalog.addEventListener("click", event => {
+  if(event.target.closest("[data-monthly-award]")){void openMonthlyAwardAdmin();return;}
+  const copyButton=event.target.closest("[data-copy-doc]");
+  if(copyButton){openSecondCopy("hospital",copyButton.dataset.copyDoc);return;}
   const courseButton=event.target.closest("[data-training-course],[data-reprint-course]");
   if(courseButton){openCertificateReprint(courseButton.dataset.reprintCourse||trainingCode[courseButton.dataset.trainingCourse]);return;}
   if(event.target.closest("[data-availability-admin]")){openAvailabilityAdmin();return;}
@@ -1539,12 +1636,13 @@ function preparedAssessmentMarkup(policy){
     <article class="finance-card rh-course-row"><b>Decisão final</b><p>Exclusiva da Direção · Certificação após aprovação</p></article>`;
 }
 function syncSpecializationCategory(perms){
-  const previous=JSON.stringify([hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta,hpDocumentPerms.gerenciar_provas,hpDocumentPerms.historico_cirurgico,hpDocumentPerms.autorizacao_cirurgica]);
+  const previous=JSON.stringify([hpDocumentPerms.segunda_via_documentos,hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta,hpDocumentPerms.gerenciar_provas,hpDocumentPerms.historico_cirurgico,hpDocumentPerms.autorizacao_cirurgica]);
   hpDocumentPerms=perms||{};
+  if(hpDocumentPerms.segunda_via_documentos!==true&&!catalogLocked()){hpCopyPending=[];hpCopyPendingLoaded=false;}
   const allowed=hpDocumentPerms.segunda_via_certificados===true;
   const specs=Array.isArray(perms?.especializacoes_gestao)?perms.especializacoes_gestao:[];
   const selected=data[selectedCategoryIndex]?.category;
-  let changed=previous!==JSON.stringify([hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta,hpDocumentPerms.gerenciar_provas,hpDocumentPerms.historico_cirurgico,hpDocumentPerms.autorizacao_cirurgica]);
+  let changed=previous!==JSON.stringify([hpDocumentPerms.segunda_via_documentos,hpDocumentPerms.segunda_via_certificados,hpDocumentPerms.prontuarios_consulta,hpDocumentPerms.gerenciar_provas,hpDocumentPerms.historico_cirurgico,hpDocumentPerms.autorizacao_cirurgica]);
   const sync=(category,entry)=>{
     const index=data.findIndex(c=>c.category===category);
     if(index>=0&&entry&&JSON.stringify(data[index])===JSON.stringify(entry))return;
@@ -1628,33 +1726,111 @@ async function openAvailabilityAdmin(){
   list.addEventListener("click",e=>{const b=e.target.closest("[data-key]");if(!b||busy)return;const blocked=b.dataset.blocked!=="true";void load({action:"availability_set",key:b.dataset.key,blocked});});
   await load({action:"availability_list"});
 }
-function openCertificateReprint(code){
-  if(hpDocumentPerms.segunda_via_certificados!==true)return;
-  const title=allTrainingCards.find(c=>trainingCode[c.key]===code)?.title||allSpecializationCards.find(c=>c.codigo===code)?.nome;
-  if(!title)return;
-  const overlay=documentControlModal(title+" — 2ª VIA","Informe o ID do aluno para localizar o certificado original. Os dados não podem ser alterados.",`<form><div class="patient-fields"><div class="patient-field"><input type="text" id="hpCopyID" aria-label="ID do aluno" style="height:41px;box-sizing:border-box" required maxlength="30" inputmode="numeric" pattern="[0-9]{1,30}" autocomplete="off"></div><div class="patient-field"><button type="button" class="patient-cancel-btn" style="height:41px;box-sizing:border-box" data-copy-search>Buscar documento</button></div><div class="patient-field" style="grid-column:1/-1"><small role="status" aria-live="polite" data-copy-status>Informe o ID para buscar.</small></div></div><div class="patient-form-actions"><button type="button" class="patient-cancel-btn" data-doc-close>Cancelar</button><button type="submit" class="patient-submit-btn" disabled>Gerar 2ª Via</button></div><div class="patient-form-actions" data-copy-result></div></form>`);
-  const form=overlay.querySelector("form"),id=overlay.querySelector("#hpCopyID"),status=overlay.querySelector("[data-copy-status]"),search=overlay.querySelector("[data-copy-search]"),submit=form.querySelector("[type=submit]"),result=overlay.querySelector("[data-copy-result]");
-  let revision=0,found="";
-  function reset(){revision++;found="";submit.disabled=true;search.disabled=false;result.replaceChildren();if(documentControlURL){URL.revokeObjectURL(documentControlURL);documentControlURL=null;}}
-  id.addEventListener("input",()=>{reset();status.textContent="Informe o ID para buscar.";});
-  search.addEventListener("click",async()=>{
-    if(!id.reportValidity())return;reset();const current=revision,city=id.value.trim();search.disabled=true;status.textContent="Buscando certificado original…";
-    try{const d=await (await documentControlRequest({action:"certificate_reprint_lookup",curso:code,id_cidade:city})).json();
-      if(documentControlOverlay!==overlay||current!==revision)return;
-      if(d.encontrado){found=city;status.textContent=d.nome+(d.data_conclusao?" · Conclusão: "+d.data_conclusao.split("-").reverse().join("/"):d.data_publicacao?" · Publicação original: "+d.data_publicacao.split("-").reverse().join("/"):" · Certificado original localizado");submit.disabled=false;}else status.textContent="Nenhum certificado original elegível localizado.";
-    }catch(e){if(documentControlOverlay===overlay&&current===revision)status.textContent=e.message;}
-    finally{if(documentControlOverlay===overlay&&current===revision)search.disabled=false;}
-  });
-  form.addEventListener("submit",async e=>{
-    e.preventDefault();if(!found||found!==id.value.trim())return;const current=++revision;submit.disabled=true;search.disabled=true;status.textContent="Gerando segunda via…";
-    try{const r=await documentControlRequest({action:"certificate_reprint_generate",curso:code,id_cidade:found}),blob=await r.blob();if(blob.type!=="application/pdf")throw new Error("Certificado inválido.");
-      if(documentControlOverlay!==overlay||current!==revision)return;
-      if(documentControlURL)URL.revokeObjectURL(documentControlURL);documentControlURL=URL.createObjectURL(blob);
-      const link=document.createElement("a");link.className="patient-cancel-btn";link.href=documentControlURL;link.download="certificado-"+code+"-2-via.pdf";link.textContent="Baixar 2ª via";result.replaceChildren(link);status.textContent="Segunda via disponível. A emissão original permanece inalterada.";
-    }catch(e){if(documentControlOverlay===overlay&&current===revision)status.textContent=e.message;}
-    finally{if(documentControlOverlay===overlay&&current===revision){submit.disabled=false;search.disabled=false;}}
-  });
-  id.focus();
+const hpCertificateCopyTitles={aeromedico:"Aeromédico",socorrista:"Socorrista",gam:"GAM",psicologia:"Especialização em Psicologia",obstetricia:"Especialização em Obstetrícia",pediatria:"Especialização em Pediatria",cirurgia:"Especialização em Cirurgia",anestesiologia:"Especialização em Anestesiologia"};
+function secondCopyCards(category){
+  const section=(title,html)=>html?'<section class="training-section"><h3 class="training-section-title">'+escapeHTML(title)+'</h3><div class="specialty-grid">'+html+'</div></section>':"";
+  const card=(title,attr,info,icon)=>'<button type="button" class="specialty-card hp-copy-card" '+attr+'><span class="specialty-card-icon">'+categoryIcon(icon)+'</span><span class="specialty-card-copy"><strong>'+escapeHTML(title)+'</strong>'+(info?'<small>'+escapeHTML(info)+'</small>':"")+'</span><span class="specialty-card-arrow" aria-hidden="true">→</span></button>';
+  const docs=hpDocumentPerms.segunda_via_documentos===true?Object.entries(hpCopyItems).map(([key,title])=>{
+    const row=category.items.find(i=>i[0]===title);
+    return blockedItem(title)?lockedCard(title,"specialty-card"):card(title,'data-copy-doc="'+key+'"',row?money(row[1]):"","fileText");
+  }).join(""):"";
+  const certs=codes=>hpDocumentPerms.segunda_via_certificados===true?codes.map(code=>{
+    const title="2ª Via Certificado de "+hpCertificateCopyTitles[code];
+    return blockedCourse(code)?lockedCard(title,"specialty-card"):card(title,'data-reprint-course="'+code+'"',"","graduationCap");
+  }).join(""):"";
+  return section("Documentos hospitalares",docs)+section("Urgências/Emergências Médicas",certs(["aeromedico","socorrista","gam"]))+section("Especializações Médicas",certs(["psicologia","obstetricia","pediatria","cirurgia","anestesiologia"]))||'<p role="status">Consultando permissões de acesso.</p>';
+}
+function openCertificateReprint(code){openSecondCopy("certificate",code);}
+function openSecondCopy(kind,code){
+  const cert=kind==="certificate",title=cert?"2ª Via Certificado de "+hpCertificateCopyTitles[code]:hpCopyItems[code];
+  if((cert?!hpCertificateCopyTitles[code]:!hpCopyItems[code])||hpDocumentPerms[cert?"segunda_via_certificados":"segunda_via_documentos"]!==true||
+      (cert?blockedCourse(code):blockedItem(title))||!hpAvailabilityLoaded)return;
+  const overlay=documentControlModal(title,"Localize o documento original pelo ID da cidade.",`<form class="hp-copy-form"><div class="patient-fields">
+    <div class="patient-field"><label for="hpCopyCity">ID do ${cert?"aluno":"paciente"}</label><input id="hpCopyCity" required inputmode="numeric" maxlength="30" pattern="[0-9]{1,30}" autocomplete="off"></div>
+    <div class="patient-field hp-copy-search-field"><button type="button" class="patient-cancel-btn" data-copy-search>Buscar documento</button></div></div>
+    <div data-copy-results></div><p role="status" aria-live="polite" data-copy-status></p>
+    <div data-copy-download></div><div class="patient-form-actions" data-copy-actions></div></form>`);
+  const f=overlay.querySelector("form"),input=f.querySelector("input"),search=f.querySelector("[data-copy-search]"),results=f.querySelector("[data-copy-results]"),status=f.querySelector("[data-copy-status]"),actions=f.querySelector("[data-copy-actions]"),download=f.querySelector("[data-copy-download]");
+  let rows=[],selected=null,offset=0,more=false,busy=false,revision=0,phase="search";
+  const active=()=>documentControlOverlay===overlay;
+  const prefix=cert?"copy_certificate_":"copy_hospital_";
+  const args=(op)=>({action:prefix+op,id_cidade:input.value.trim(),[cert?"curso":"tipo"]:code,...(op==="lookup"?(cert?{}:{offset}):{[cert?"formacao_id":"documento_id"]:selected.id})});
+  const button=(label,primary,fn)=>{const b=document.createElement("button");b.type="button";b.className=primary?"patient-submit-btn":"patient-cancel-btn";b.textContent=label;b.addEventListener("click",fn);return b;};
+  const clearPDF=()=>{download.replaceChildren();if(documentControlURL){URL.revokeObjectURL(documentControlURL);documentControlURL=null;}};
+  const close=()=>closeDocumentControl();
+  function stage(state){
+    phase=state;actions.replaceChildren();download.hidden=state!=="pdf";
+    if(state==="published"){actions.append(button("Finalizar",true,close));return;}
+    if(state==="blocked"){actions.append(button("Fechar",true,close));return;}
+    actions.append(button("Cancelar",false,close));
+    if(state==="pdf")actions.append(button("Enviar ao Discord",true,send));
+    else if(state==="ready")actions.append(button("Gerar 2ª Via",true,prepare));
+
+  }
+  function showState(row){
+    selected=row;clearPDF();const st=row?.estado||"";
+    if(!row){status.textContent="Nenhum documento original localizado.";stage("search");return;}
+    if(st==="publicado"){
+      status.textContent="Segunda via já publicada no Discord.";
+      if(/^\d{17,20}$/.test(row.canal_id||"")&&/^\d{17,20}$/.test(row.mensagem_id||"")){
+        const a=document.createElement("a");a.className="patient-cancel-btn hp-copy-link";a.href="https://discord.com/channels/1438686157268451420/"+row.canal_id+"/"+row.mensagem_id;a.target="_blank";a.rel="noopener noreferrer";a.textContent="Consultar publicação existente";results.append(a);
+      }
+      stage("published");return;
+    }
+    if(["incerto","enviando","outro_responsavel"].includes(st)){
+      status.textContent=st==="outro_responsavel"?"PDF preparado por outro responsável. Consulte a Direção.":"Publicação aguardando confirmação. Não será reenviada automaticamente.";stage("blocked");return;
+    }
+    status.textContent=st==="preparado"?"PDF preservado. Recupere a segunda via para continuar.":"Documento original localizado.";
+    if(!cert){const item=allItems().find(i=>i.name===title);if(item){const line=document.createElement("p");line.className="hp-copy-price";line.textContent="Valor: "+money(item.price);results.append(line);}}
+    stage("ready");
+  }
+  function draw(){
+    results.replaceChildren();
+    rows.forEach((row,i)=>{
+      const b=button("",false,()=>{if(!busy){drawSelection(i);}});b.className="finance-card hp-copy-original";b.dataset.index=String(i);
+      const name=document.createElement("strong");name.textContent=row.nome||"Documento original";
+      const info=document.createElement("small");info.textContent=[row.profissional,row.data].filter(Boolean).join(" · ");
+      b.append(name,info);results.append(b);
+    });
+    if(more)results.append(button("Buscar mais documentos",false,()=>lookup(true)));
+  }
+  function drawSelection(i){draw();results.querySelector('[data-index="'+i+'"]')?.classList.add("hp-copy-chosen");showState(rows[i]);}
+  async function lookup(append=false){
+    if(busy||!input.reportValidity())return;
+    clearPDF();if(!append){rows=[];offset=0;}else offset=rows.length;
+    const ticket=++revision;busy=true;search.disabled=true;input.disabled=true;actions.replaceChildren();status.textContent="Buscando documento original…";
+    try{
+      const r=await (await documentControlRequest(args("lookup"))).json();if(!active()||ticket!==revision)return;
+      if(cert){rows=r.encontrado?[{...r,id:r.formacao_id,nome:r.nome,profissional:r.instrutor_nome,data:r.data_conclusao||r.data_publicacao}]:[];more=false;}
+      else{rows.push(...r.documents.map(d=>({...d,nome:d.nome_paciente,profissional:d.medico_nome,data:new Date(d.emitido_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"})})));more=r.more;}
+      draw();if(rows.length===1)drawSelection(0);else if(rows.length){status.textContent="Selecione o documento original.";stage("search");}else showState(null);
+    }catch(e){if(active()){status.textContent=e.message;stage("search");}}
+    finally{busy=false;if(active()){search.disabled=false;input.disabled=false;}}
+  }
+  async function prepare(){
+    if(busy||!selected)return;busy=true;search.disabled=true;input.disabled=true;actions.replaceChildren();status.textContent="Preparando PDF…";
+    try{
+      const r=await documentControlRequest(args("prepare"));if(!active())return;
+      if(!r.headers.get("Content-Type")?.startsWith("application/pdf")){showState({...selected,...await r.json()});return;}
+      const pdf=await r.blob();if(!active())return;clearPDF();documentControlURL=URL.createObjectURL(pdf);
+      const a=document.createElement("a");a.className="hp-patient-download";a.href=documentControlURL;a.download=cert?"2a-via-certificado-"+code+".pdf":"2a-via-"+code+".pdf";a.textContent="Baixar PDF";download.append(a);
+      status.textContent="Documento gerado.";stage("pdf");
+    }catch(e){if(active()){status.textContent=e.message;stage("ready");}}
+    finally{busy=false;if(active()){search.disabled=false;input.disabled=false;}}
+  }
+  async function send(){
+    if(busy||!selected)return;busy=true;search.disabled=true;input.disabled=true;actions.replaceChildren();status.textContent="Enviando ao Discord…";
+    try{
+      const r=await (await documentControlRequest(args("send"))).json();if(!cert)void refreshCopyPendings();if(!active())return;
+      if(r.ok||r.estado==="publicado"){status.textContent=r.agrupamento_pendente?"Segunda via publicada. Agrupamento aguardando conferência da Direção.":"Segunda via publicada com sucesso.";clearPDF();stage("published");}
+      else if(r.retryable){status.textContent=r.message||"Envio recusado. Confira a configuração antes de tentar novamente.";stage("pdf");}
+      else{status.textContent="Publicação não confirmada. Consulte a Direção.";clearPDF();stage("blocked");}
+    }catch(e){if(active()){status.textContent="Publicação não confirmada. Consulte novamente pelo ID antes de tentar.";clearPDF();stage("blocked");}}
+    finally{busy=false;if(active()){search.disabled=false;input.disabled=false;}if(!cert)void refreshCopyPendings();}
+  }
+  input.addEventListener("input",()=>{revision++;rows=[];selected=null;more=false;clearPDF();results.replaceChildren();status.textContent="";stage("search");});
+  search.addEventListener("click",()=>lookup(false));f.addEventListener("submit",e=>{e.preventDefault();if(phase==="search")lookup(false);});
+  stage("search");input.focus();
 }
 const clinicalProtocolNames={pre_cirurgica:"Avaliação Pré-Cirúrgica",psicologia:"Consulta psicológica geral",adoption:"Avaliação para adoção",weapons:"Avaliação para porte de armas",apprentice:"Avaliação para Jovem Aprendiz",obstetricia:"Consulta obstétrica",prenatal:"Consulta de Pré-Natal",pediatria:"Consulta pediátrica",puzzles:"Banco de puzzles"};
 function surgeryAuthorizationButton(group){
@@ -1888,7 +2064,7 @@ function pendingClinicalCard(){
   return hpDocumentPerms.gerenciar_provas===true?`<button type="button" class="specialty-card" data-clinical-pending><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>Atendimentos clínicos pendentes</strong><small>Revisão pela Direção após 24h</small></span><span data-clinical-pending-count class="rh-notice-badge" ${hpClinicalPending?"":"hidden"}>${hpClinicalPending}</span><span class="specialty-card-arrow">→</span></button>`:"";
 }
 function administrativeCards(){
-  return (typeof HP_DISCORD_CONFIG_AVAILABLE!=="undefined"&&HP_DISCORD_CONFIG_AVAILABLE?'<button type="button" class="specialty-card" data-discord-config><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Configuração do Discord</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess&&typeof HP_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-grouped-migration><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Migração de documentos</strong><small>Conferência temporária da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
+  return monthlyAwardCard()+(typeof HP_DISCORD_CONFIG_AVAILABLE!=="undefined"&&HP_DISCORD_CONFIG_AVAILABLE?'<button type="button" class="specialty-card" data-discord-config><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Configuração do Discord</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess&&typeof HP_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-grouped-migration><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Migração de documentos</strong><small>Conferência temporária da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
 }
 function rhHomeCards(){
   return rhAbsenceCard()+`<button type="button" class="specialty-card rh-service-card" data-rh-open="courses" data-rh-course-entry hidden><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>Solicitar cursos</strong><small data-rh-course-label>Aeromédico, Socorrista ou GAM</small></span>${rhNoticeBadge("student")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="record"><span class="specialty-card-icon">${categoryIcon("idCard")}</span><span class="specialty-card-copy"><strong>Minha ficha funcional</strong><small>Cadastro e histórico profissional</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="management" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("users")}</span><span class="specialty-card-copy"><strong>Gestão de RH</strong><small>Quadro de funcionários</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="admissions" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("calendar")}</span><span class="specialty-card-copy"><strong>Avaliação de funcionários</strong><small>Admissões com sete dias ou mais</small></span>${rhNoticeBadge("admission")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>${rhHabilitationCard()}<p class="finance-muted" data-rh-access-status role="status"></p>`;
@@ -1904,7 +2080,7 @@ async function rhLoadPermissions(){
       if(!r.ok)throw new Error(d.message||"Não foi possível verificar as permissões.");
       document.getElementById("centralUserName").textContent=d.nome||"Funcionário";
       document.getElementById("centralUserRole").textContent=[d.cargo,d.id_cidade].filter(Boolean).join(" · ");
-      syncSpecializationCategory(d.permissoes);
+      syncSpecializationCategory(d.permissoes);void refreshCopyPendings();
       document.querySelectorAll("[data-surgery-authorization]").forEach(e=>e.hidden=d.permissoes?.autorizacao_cirurgica!==true);
       document.querySelectorAll("[data-rh-course-entry]").forEach(e=>e.hidden=!d.permissoes?.solicitar_cursos);
       document.querySelectorAll("[data-rh-course-label]").forEach(e=>e.textContent=d.permissoes?.especializacoes_aluno?.length?"Formações e especializações":"Aeromédico, Socorrista ou GAM");
@@ -2768,6 +2944,10 @@ function rhExamFormQuestions(fields){
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!overlay.hidden){e.preventDefault();close();}});
 })();
 
+void refreshMonthlyAward();
+window.addEventListener("focus",()=>void refreshMonthlyAward());
+setInterval(()=>void refreshMonthlyAward(),60000);
+
 // Financeiro HP: independent from the existing summary and medical documents.
 (() => {
   const button=document.createElement("button");
@@ -2892,13 +3072,19 @@ function rhExamFormQuestions(fields){
   }
   async function registerSale(){
     if(financeSaleBusy)return;
+    if(hpDocumentPerms.segunda_via_documentos===true&&!pendingSale){
+      const previous=JSON.stringify(hpCopyPending);await refreshCopyPendings();
+      if(financeSaleBusy)return;
+      if(!hpCopyPendingLoaded){toast("Não foi possível conferir segundas vias pendentes.");return;}
+      if(previous!==JSON.stringify(hpCopyPending)){toast("Pendências atualizadas. Confira o pedido e registre novamente.");return;}
+    }
     if((!catalogReady()||catalogLoading)&&!pendingSale){toast("Atualize o catálogo antes de registrar a venda.");return;}
     const items=allItems().filter(i=>quantityOf(i.name)>0).map(i=>({name:i.name,quantity:quantityOf(i.name),price:i.price.toFixed(2)}));
     if(!items.length&&!pendingSale){overlay.hidden=false;await render();return;}
     if(!pendingSale){
       if(items.some(i=>allItems().find(x=>x.name===i.name)?.tag==="NÃO VENDER")){toast("Remova os itens marcados como NÃO VENDER.");return;}
       const procedures=items.filter(i=>surgeryProcedureCode(i.name));
-      const version=catalogSnapshot?.versao;
+      const version=catalogSnapshot?.versao,copyRefs=hpCopyPending.map(r=>r.documento_id);
       if(procedures.length){
         if(procedures.length!==1||procedures[0].quantity!==1||items.some(i=>i.name==="Laudo Psicológico – Avaliação Pré-Cirúrgica")){toast("Registre uma cirurgia autorizada por vez, separada do laudo.");return;}
         await rhLoadPermissions();
@@ -2906,20 +3092,23 @@ function rhExamFormQuestions(fields){
         openSurgeryAuthorization(surgeryProcedureCode(procedures[0].name),cirurgia=>{
           const current=allItems().filter(i=>quantityOf(i.name)>0).map(i=>({name:i.name,quantity:quantityOf(i.name),price:i.price.toFixed(2)}));
           if(financeSaleBusy||pendingSale||JSON.stringify(items)!==JSON.stringify(current)||version!==catalogSnapshot?.versao){toast("Pedido alterado. Confira os valores e registre novamente.");return;}
-          pendingSale={items,version,key:crypto.randomUUID(),cirurgia};
+          pendingSale={items,version,key:crypto.randomUUID(),cirurgia,copyRefs};
           void registerSale();
         });return;
       }
-      pendingSale={items,version,key:crypto.randomUUID()};
+      pendingSale={items,version,key:crypto.randomUUID(),copyRefs};
     }
     financeSaleBusy=true;button.disabled=true;
     try{
-      const r=await request({action:"sale",items:pendingSale.items,version:pendingSale.version,operation:pendingSale.key,...(pendingSale.cirurgia?{cirurgia:pendingSale.cirurgia}:{})});
+      const r=await request({action:"sale",items:pendingSale.items,version:pendingSale.version,operation:pendingSale.key,...(pendingSale.copyRefs?.length?{second_copy_ids:pendingSale.copyRefs}:{}),...(pendingSale.cirurgia?{cirurgia:pendingSale.cirurgia}:{})});
       if(!r.venda||r.venda.valor_repasse==null)throw new Error("Venda não confirmada.");
-      financeSaleBusy=false;saleUncertain=false;pendingSale=null;clearAll();toast("Venda registrada com sucesso! Repasse: "+fmt(r.venda.valor_repasse));
+      financeSaleBusy=false;saleUncertain=false;hpCopyPending=hpCopyPending.filter(r=>!pendingSale.copyRefs?.includes(r.documento_id));pendingSale=null;clearAll();void refreshCopyPendings();toast("Venda registrada com sucesso! Repasse: "+fmt(r.venda.valor_repasse));
       refreshCatalog();
     }catch(e){
-      if(e.code==="catalog_changed"){
+      if(e.code==="second_copy_changed"){
+        pendingSale=null;saleUncertain=false;financeSaleBusy=false;await refreshCopyPendings();
+        toast(e.message);
+      }else if(e.code==="catalog_changed"){
         pendingSale=null;saleUncertain=false;financeSaleBusy=false;
         const ok=await refreshCatalog(true);
         toast(ok?"Os valores foram atualizados. Confira o pedido e registre novamente.":"Catálogo alterado. Atualize os valores antes de registrar.");
@@ -3073,6 +3262,8 @@ if(hpDirectionAccess){
 }
 if(hpFinancialAccess){
   refreshCatalog();
+  window.addEventListener("focus",()=>{if(!catalogLocked())void refreshCopyPendings();});
+  setInterval(()=>{if(!catalogLocked()&&!document.hidden)void refreshCopyPendings();},60000);
   setInterval(()=>{if(!orderHasItems()&&!catalogLocked()&&!document.hidden&&!document.querySelector(".hp-admin-overlay:not([hidden])"))refreshCatalog();},60000);
 }
 

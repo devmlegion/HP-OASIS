@@ -91,7 +91,7 @@ def configured_sale_items(items,actor,*,surgical=False):
 
 def rpc(repo,name,payload=None):
     result=repo._request("rpc/hp_repasse_"+name,payload=payload or {})
-    if name in ("venda","venda_configurada","venda_cirurgia_v1","deposito","decidir","reapresentar") and isinstance(result,list):
+    if name in ("venda","venda_configurada","venda_cirurgia_v1","venda_segundas_vias_v1","deposito","decidir","reapresentar") and isinstance(result,list):
         if len(result)!=1:raise RepositoryError("Não foi possível confirmar a operação.")
         result=result[0]
     return result
@@ -122,6 +122,12 @@ def attach_origin(repo,row):
 def finance_action(payload,actor,repo=None):
     who=identity(actor); roles=direction(actor); repo=repo or SupabaseRepository()
     action=payload.get("action")
+    if action=="second_copy_pending":
+        fields(payload,"action")
+        if actor.get("access")!="admin":raise PermissionError("Consulta de segundas vias não autorizada.")
+        rows=repo._request("rpc/hp_segunda_via_financeiro_pendentes_v1",payload={"p_func":who["p_func"]})
+        if not isinstance(rows,list):raise RepositoryError("Pendências indisponíveis.")
+        return {"rows":rows}
     if action=="catalog":
         fields(payload,"action")
         return snapshot(repo,actor)
@@ -158,7 +164,11 @@ def finance_action(payload,actor,repo=None):
         return rpc(repo,"ranking",{"p_mes":calendar_month(payload.get("month"),current)})
     if action=="sale":
         if "version" in payload:
-            fields(payload,"action items operation version cirurgia")
+            fields(payload,"action items operation version cirurgia second_copy_ids")
+            refs=payload.get("second_copy_ids",[])
+            if not isinstance(refs,list) or len(refs)>1000:raise ValueError("Vínculos de segunda via inválidos.")
+            refs=[uuid(x) for x in refs]
+            if len(set(refs))!=len(refs):raise ValueError("Segunda via repetida.")
             ver=catalog_version(payload.get("version"))
             surgery_data=payload.get("cirurgia")
             items,total=configured_sale_items(payload.get("items"),actor,surgical=surgery_data is not None)
@@ -172,11 +182,11 @@ def finance_action(payload,actor,repo=None):
                     raise ValueError("Confirme a realização de um único procedimento cirúrgico autorizado.")
                 patient=city_id(surgery_data["id_paciente"]).lstrip("0")
                 if not patient:raise ValueError("Informe um ID válido.")
-                return {"venda":rpc(repo,"venda_cirurgia_v1",{**args,"p_paciente":patient,"p_procedimento":selected[0]})}
+                return {"venda":rpc(repo,"venda_segundas_vias_v1" if refs else "venda_cirurgia_v1",{**args,"p_paciente":patient,"p_procedimento":selected[0],**({"p_documentos":refs} if refs else {})})}
             if surgery_data is not None:raise ValueError("Dados cirúrgicos sem procedimento selecionado.")
             if surgery.PROTOCOL_TITLE in names and (names[surgery.PROTOCOL_TITLE]["quantidade"]!=1 or names.get("Consulta ( Psicólogo )",{}).get("quantidade")!=1):
                 raise ValueError("Selecione uma consulta psicológica para o laudo pré-cirúrgico.")
-            return {"venda":rpc(repo,"venda_configurada",args)}
+            return {"venda":rpc(repo,"venda_segundas_vias_v1" if refs else "venda_configurada",{**args,**({"p_documentos":refs} if refs else {})})}
         # Previous app clients can register only while the SQL compatibility guard allows it.
         fields(payload,"action items operation")
         items,total=sale_items(payload.get("items"),actor)

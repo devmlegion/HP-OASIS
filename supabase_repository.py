@@ -20,6 +20,9 @@ class CourseScheduleConflict(RepositoryError):
 class SurgicalSaleRejection(RepositoryError):
     pass
 
+class SecondCopySaleRejection(RepositoryError):
+    """A definitive transaction rejection; refresh receipts before attempting again."""
+
 class CatalogConflict(RepositoryError):
     """A known SQL rejection, not an uncertain network outcome."""
 
@@ -67,9 +70,11 @@ class SupabaseRepository:
                     if detail.get("code")=="P0001" and detail.get("message") in ("Atendimento protegido ou nao autorizado","Atendimento retomado recentemente","Informe o motivo"):
                         raise RepositoryError(detail["message"]) from None
                 except (ValueError,OSError,AttributeError):pass
-            if resource in ("rpc/hp_repasse_venda_configurada","rpc/hp_repasse_venda","rpc/hp_admin_alterar_financeiro","rpc/hp_repasse_venda_cirurgia_v1") and exc.code==400:
+            if resource in ("rpc/hp_repasse_venda_configurada","rpc/hp_repasse_venda","rpc/hp_admin_alterar_financeiro","rpc/hp_repasse_venda_cirurgia_v1","rpc/hp_repasse_venda_segundas_vias_v1") and exc.code==400:
                 try:
                     detail=json.loads(exc.read(8192))
+                    if detail.get("code")=="P0001" and detail.get("message","").startswith("HP_SEGUNDA_VIA:"):
+                        raise SecondCopySaleRejection("Pendências de segunda via alteradas. Confira e registre novamente.") from None
                     if detail.get("code")=="P0001" and detail.get("message","").startswith("HP_CIRURGIA: "):
                         msg={
                           "HP_CIRURGIA: Laudo ausente, inapto ou utilizado":"Laudo ausente, inapto ou já utilizado. Solicite nova avaliação.",

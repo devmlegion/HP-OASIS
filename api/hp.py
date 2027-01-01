@@ -11,7 +11,7 @@ from render_document import render_document,TZ,STYLES,SECOND,MAPS
 from datetime import datetime
 from history_service import history_action
 from repasse_service import finance_action
-from supabase_repository import RepositoryError,CatalogConflict,SurgicalSaleRejection,SupabaseRepository
+from supabase_repository import RepositoryError,CatalogConflict,SurgicalSaleRejection,SecondCopySaleRejection,SupabaseRepository
 from discord_documents import make_ticket,send_pdf,DeliveryError,MAX_PDF_BYTES,document_details,send_training_failure
 from clinical_documents import render_clinical,TITLES as CLINICAL_TITLES,BLOOD_TYPES
 from training_documents import COURSES,render_certificate,validate_fields as validate_training,gam_template_ready
@@ -244,7 +244,7 @@ class handler(BaseHTTPRequestHandler):
                 if not ticket or len(ticket)>4096:raise ValueError("Documento não autorizado.")
                 ticket_data=unseal(config,ticket,"pdf_ticket")
                 if ticket_data.get("second") is True:
-                    require_manager(self.current_rh(config),SupabaseRepository())
+                    raise PermissionError("Segunda via: utilize a nova consulta em Documentos HP-SUL.")
                 if ticket_data.get("key")==surgery.PROTOCOL_CODE:
                     surgery.require_release()
                     from rh_document_controls import identity_for
@@ -262,6 +262,10 @@ class handler(BaseHTTPRequestHandler):
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
+                if str(payload.get("action","")).startswith("monthly_award_"):
+                    if homologacao():raise PermissionError("Destaque bloqueado na homologação.")
+                    from rh_monthly_award import action as award_action
+                    return self.json(200,award_action(payload,actor))
                 if str(payload.get("action","")).startswith("discord_config_"):
                     from rh_discord_config import action as discord_config_action
                     return self.json(200,discord_config_action(payload,actor))
@@ -277,10 +281,19 @@ class handler(BaseHTTPRequestHandler):
                     return self.json(200,surgery.authorization_lookup(payload,actor))
                 if str(payload.get("action","")).startswith("manual_certificate_"):
                     raise PermissionError("Certificação manual substituída pela segunda via de certificados emitidos.")
-                if payload.get("action") in ("certificate_reprint_lookup","certificate_reprint_generate"):
-                    result=reprint_action(payload,actor)
+                if str(payload.get("action","")).startswith(("copy_certificate_","copy_hospital_")):
+                    if homologacao() and not str(payload["action"]).endswith("_lookup"):raise PermissionError("Emissão bloqueada na homologação.")
+                    repo=SupabaseRepository()
+                    if payload["action"].startswith("copy_certificate_"):
+                        from rh_certificate_copy import action as copy_action
+                        result=copy_action(payload,actor,repo)
+                    else:
+                        from rh_hospital_copy import action as copy_action
+                        result=copy_action(payload,actor,repo,validate_document_fields)
                     if isinstance(result,bytes):return self.reply(200,result,"application/pdf")
                     return self.json(200,result)
+                if payload.get("action") in ("certificate_reprint_lookup","certificate_reprint_generate"):
+                    raise PermissionError("Segunda via: utilize a nova consulta de certificados.")
                 if str(payload.get("action","")).startswith(("protocol_","psychology_")):
                     return self.json(200,protocol_action(payload,actor))
                 if payload.get("action") in ("prontuario_list","prontuario_complemento","prontuario_cirurgias"):
@@ -315,6 +328,7 @@ class handler(BaseHTTPRequestHandler):
                 key=payload.get("key")
                 second=payload.get("second",False)
                 if not isinstance(second,bool):raise ValueError("Segunda via inválida.")
+                if second:raise PermissionError("Segunda via: utilize a nova consulta em Documentos HP-SUL.")
                 if not isinstance(key,str):raise ValueError("Documento inválido.")
                 if key in COURSES:
                     raise PermissionError("Use a certificação com consulta de ID em Formação e Certificação.")
@@ -446,6 +460,7 @@ class handler(BaseHTTPRequestHandler):
         except PermissionError as e:return self.json(403,{"message":str(e)})
         except CatalogConflict as e:return self.json(409,{"message":str(e),"code":"catalog_changed"})
         except SurgicalSaleRejection as e:return self.json(400,{"message":str(e)})
+        except SecondCopySaleRejection as e:return self.json(409,{"message":str(e),"code":"second_copy_changed"})
         except RepositoryError as e:return self.json(409,{"message":str(e)})
         except DeliveryError as e:return self.json(502,{"message":str(e)})
         except (ValueError,TypeError,KeyError) as e:return self.json(400,{"message":str(e)})

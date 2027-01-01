@@ -2364,3 +2364,65 @@ body::before { inset: 10% 7.5%; background-size: contain; }
 .hp-course-request-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .hp-course-request-actions .finance-button{width:100%;min-height:44px;white-space:normal}
 @media(max-width:420px){.hp-course-catalog-line{padding:10px;gap:9px}.hp-course-request-form{padding:10px}}
+
+/* Segundas vias: mesmos cartoes Glass Fusion e controles responsivos. */
+.hp-copy-form .patient-form-actions{display:flex;gap:10px;align-items:stretch}
+.hp-copy-form .patient-form-actions>button{flex:1 1 0;min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere}
+.hp-copy-search-field{justify-content:flex-end}
+.hp-copy-search-field button{min-height:44px;width:100%}
+.hp-copy-original{width:100%;display:grid;gap:5px;text-align:left;cursor:pointer;color:var(--text);margin:6px 0}
+.hp-copy-original small{color:var(--muted);font-weight:400}
+.hp-copy-chosen{border-color:var(--accent)}
+.hp-copy-form [data-copy-download]:not([hidden]) .hp-patient-download,.hp-copy-link{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:44px;padding:10px 12px;border:1px solid var(--border);border-radius:9px;color:var(--text);text-decoration:none;font-weight:700}
+.hp-copy-form [data-copy-download]:not([hidden]){margin-bottom:10px}
+.hp-copy-form [data-copy-download]:empty{display:none!important}
+.hp-copy-form .hp-copy-link:hover,.hp-copy-form .hp-patient-download:hover{border-color:var(--accent);color:var(--accent)}
+.hp-copy-form [data-copy-results]{display:grid;gap:6px}
+.hp-copy-form [data-copy-status]{font-size:.9rem;color:var(--text)}
+
+/* Homenagem aprovada: bloco em fluxo normal, sem elevar nem sobrepor os controles. */
+.hp-monthly-award {
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid #8c774f;
+  border-radius: 12px;
+  background: #262a30;
+  color: #f4f0e8;
+  box-sizing: border-box;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.4;
+}
+.hp-monthly-award[hidden] { display: none !important; }
+.hp-award-icon {
+  width: 48px; height: 48px; flex: 0 0 48px;
+  display: grid; place-items: center;
+  border-radius: 12px; background: #373229; color: #e7c375;
+}
+.hp-award-icon svg { width: 26px; height: 26px; }
+.hp-award-copy { display: grid; flex: 1; min-width: 0; gap: 4px; }
+.hp-award-copy small { font-size: 12px; font-weight: 500; color: #d8b773; overflow-wrap: anywhere; }
+.hp-award-copy strong { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.hp-award-copy > span { font-size: 12px; color: #c8ced7; overflow-wrap: anywhere; }
+.hp-award-mark { flex: 0 0 26px; color: #bfa16a; display: grid; place-items: center; }
+.hp-award-mark svg { width: 26px; height: 26px; }
+.hp-award-copy .hp-award-mobile { display: none; }
+:root[data-theme="light"] .hp-monthly-award { background: #faf4e8; color: #332819; }
+:root[data-theme="light"] .hp-award-icon { background: #eee2ce; color: #8c611d; }
+:root[data-theme="light"] .hp-award-copy small, :root[data-theme="light"] .hp-award-mark { color: #8c611d; }
+:root[data-theme="light"] .hp-award-copy > span { color: #5b5246; }
+@media (max-width: 600px) {
+  .hp-monthly-award { padding: 8px; gap: 8px; margin-bottom: 12px; }
+  .hp-award-icon { width: 40px; height: 40px; flex-basis: 40px; border-radius: 8px; }
+  .hp-award-icon svg { width: 22px; height: 22px; }
+  .hp-award-copy { gap: 3px; }
+  .hp-award-copy small { font-size: 10px; }
+  .hp-award-copy strong { font-size: 14px; }
+  .hp-award-copy > span { font-size: 11px; }
+  .hp-award-mark, .hp-award-copy .hp-award-desktop { display: none; }
+  .hp-award-copy .hp-award-mobile { display: block; }
+}
