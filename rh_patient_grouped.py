@@ -8,7 +8,7 @@ from datetime import datetime
 from uuid import UUID
 import re
 
-ENABLED = False
+ENABLED = True
 CHANNELS = {
     "psicologia": "1582358683617071184",
     "pediatria": "1582373337961599118",

@@ -12,7 +12,7 @@ from rh_patient_grouped import CHANNELS, GROUPS, snowflake
 from rh_patient_grouped_delivery import GUILD, GROUP_WEBHOOK, checked_url, decode_response, safe_open
 
 MIGRATION_MESSAGES = {'1583869534325186760': ('psicologia', '1582358683617071184'), '1584559091886460928': ('psicologia', '1582358683617071184'), '1585082976230838363': ('psicologia', '1582358683617071184'), '1585083651094347929': ('psicologia', '1582358683617071184'), '1585104765178609836': ('psicologia', '1582358683617071184'), '1585798229486997625': ('psicologia', '1582358683617071184'), '1586544406998028338': ('psicologia', '1582358683617071184'), '1587222939210752070': ('psicologia', '1582358683617071184'), '1587233716302905508': ('psicologia', '1582358683617071184'), '1587268536185655297': ('psicologia', '1582358683617071184'), '1582514309383192676': ('pediatria', '1582373337961599118'), '1586138573227434059': ('pediatria', '1582373337961599118'), '1587607295561441343': ('pediatria', '1582373337961599118'), '1587820150055374962': ('pediatria', '1582373337961599118')}
-MIGRATION_ENABLED = True
+MIGRATION_ENABLED = False
 
 def normalized(value):
     return " ".join(unicodedata.normalize("NFKC",value).casefold().replace("–","-").replace("—","-").split())
