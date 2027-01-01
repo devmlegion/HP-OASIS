@@ -115,8 +115,19 @@ EXTERNAL = {
 def identity_digest(*fields):
     return hashlib.sha256("\x00".join(normalized(x) for x in fields).encode()).hexdigest()
 
+HELOISA_LEGACY="1582514309383192676"
+HELOISA_LEGACY_SHA="b8ca585cb26032da611259c548e6ab28891d1b248558e073ba55ce032a500324"
+
 def match_candidate(details):
     mid=details["message_id"]
+    if mid==HELOISA_LEGACY:
+        if (details.get("kind")!="vaccination" or details.get("patient_id")!="2785"
+            or normalized(details.get("patient",""))!="heloisa russo"
+            or normalized(details.get("doctor",""))!="yasmin legion"
+            or details.get("sha256")!=HELOISA_LEGACY_SHA
+            or details.get("size")!=2242778 or details.get("second") is not False):
+            raise ValueError("Carteira historica da Heloisa divergente do PDF conferido.")
+        return ("legado",mid)
     if mid in EXTERNAL:
         doc,identity,expected_hash=EXTERNAL[mid]
         if identity_digest(details["kind"],details["patient_id"],details["patient"])!=identity or details["sha256"]!=expected_hash:
@@ -213,6 +224,10 @@ def migration_action(payload,actor,repo=None,*,opener=safe_open):
         if details["second"]:
             data["p_documento"]=ref
             rpc="hp_paciente_agrupado_legado_v1"
+        elif source=="legado":
+            if mid!=HELOISA_LEGACY or ref!=mid:
+                raise ValueError("Origem historica divergente.")
+            rpc="hp_paciente_agrupado_legado_heloisa_v1"
         else:
             data.update(p_fonte=source,p_referencia=ref,p_tipo=details["kind"])
             rpc="hp_paciente_agrupado_original_legado_v1"
