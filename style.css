@@ -2314,3 +2314,18 @@ body::before { inset: 10% 7.5%; background-size: contain; }
 .hp-patient-delivery .hp-patient-download:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
 
 /* Patient topic management: use the same responsive modal family. */
+
+/* Discord infrastructure — responsive, existing modal palette. */
+.hp-discord-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 12px}
+.hp-discord-tabs button{width:100%;min-width:0;white-space:normal}
+.hp-discord-section summary{cursor:pointer;list-style-position:outside;margin-left:12px;padding:3px 0}
+.hp-discord-section summary strong{display:inline;margin:0;font-size:1rem}
+.hp-discord-fields{display:grid;gap:10px;padding-top:12px}
+.hp-discord-field{display:grid;gap:5px;font-size:.82rem;min-width:0}
+.hp-discord-field input{width:100%;min-width:0;box-sizing:border-box}
+.hp-discord-row{display:flex;justify-content:space-between;align-items:start;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding:6px 0}
+.hp-discord-row span:last-child{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.hp-discord-destination{display:grid;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--border);min-width:0}
+.hp-discord-destination p{margin:0}
+.hp-discord-remove{display:flex;align-items:center;gap:8px;font-size:.8rem}
+@media(max-width:480px){.hp-discord-tabs button{font-size:.8rem}.hp-discord-row{display:grid;gap:3px}}

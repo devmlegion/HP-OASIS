@@ -115,6 +115,8 @@ def panel_script(source,access,signature_roles=(),rh_direction=False,discord_id=
     header+="const HP_RH_DIRECTION = "+json.dumps(bool(rh_direction or set(roles)&{"director","directress"}))+";\n"
     from rh_patient_grouped_migration import MIGRATION_ENABLED
     header+="const HP_GROUPED_MIGRATION_AVAILABLE = "+json.dumps(bool(MIGRATION_ENABLED and os.environ.get("HP_GROUPED_MIGRATION")=="1" and not homologacao() and access=="admin" and set(roles)&{"director","directress"}))+";\n"
+    from rh_discord_config import enabled as discord_config_enabled, OWNER as discord_config_owner
+    header+="const HP_DISCORD_CONFIG_AVAILABLE = "+json.dumps(bool(discord_config_enabled() and access=="admin" and discord_id==discord_config_owner and "director" in roles))+";\n"
     return header+source
 
 class handler(BaseHTTPRequestHandler):
@@ -260,6 +262,9 @@ class handler(BaseHTTPRequestHandler):
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
+                if str(payload.get("action","")).startswith("discord_config_"):
+                    from rh_discord_config import action as discord_config_action
+                    return self.json(200,discord_config_action(payload,actor))
                 if str(payload.get("action","")).startswith("patient_grouped_migration_"):
                     from rh_patient_grouped_migration import migration_action
                     if homologacao():raise PermissionError("Migracao bloqueada na homologação.")

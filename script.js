@@ -1767,7 +1767,7 @@ function pendingClinicalCard(){
   return hpDocumentPerms.gerenciar_provas===true?`<button type="button" class="specialty-card" data-clinical-pending><span class="specialty-card-icon">${categoryIcon("clipboard")}</span><span class="specialty-card-copy"><strong>Atendimentos clínicos pendentes</strong><small>Revisão pela Direção após 24h</small></span><span data-clinical-pending-count class="rh-notice-badge" ${hpClinicalPending?"":"hidden"}>${hpClinicalPending}</span><span class="specialty-card-arrow">→</span></button>`:"";
 }
 function administrativeCards(){
-  return (hpDirectionAccess&&typeof HP_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-grouped-migration><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Migração de documentos</strong><small>Conferência temporária da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
+  return (typeof HP_DISCORD_CONFIG_AVAILABLE!=="undefined"&&HP_DISCORD_CONFIG_AVAILABLE?'<button type="button" class="specialty-card" data-discord-config><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Configuração do Discord</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess&&typeof HP_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-grouped-migration><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Migração de documentos</strong><small>Conferência temporária da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("settings")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
 }
 function rhHomeCards(){
   return rhAbsenceCard()+`<button type="button" class="specialty-card rh-service-card" data-rh-open="courses" data-rh-course-entry hidden><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>Solicitar cursos</strong><small data-rh-course-label>Aeromédico, Socorrista ou GAM</small></span>${rhNoticeBadge("student")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="record"><span class="specialty-card-icon">${categoryIcon("idCard")}</span><span class="specialty-card-copy"><strong>Minha ficha funcional</strong><small>Cadastro e histórico profissional</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="management" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("users")}</span><span class="specialty-card-copy"><strong>Gestão de RH</strong><small>Quadro de funcionários</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="admissions" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("calendar")}</span><span class="specialty-card-copy"><strong>Avaliação de funcionários</strong><small>Admissões com sete dias ou mais</small></span>${rhNoticeBadge("admission")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>${rhHabilitationCard()}<p class="finance-muted" data-rh-access-status role="status"></p>`;
@@ -3014,4 +3014,88 @@ document.addEventListener("click", async event=>{
   });
   try{const r=await rpc("list");for(const row of r.mensagens)states.set(row.id,{grupo:row.grupo});draw();}
   catch(err){status.textContent=err.message;all.disabled=true;}
+});
+
+// Discord infrastructure: a director-only encrypted preparation, never live routing.
+document.addEventListener("click",async e=>{
+  if(!e.target.closest("[data-discord-config]")||typeof HP_DISCORD_CONFIG_AVAILABLE==="undefined"||!HP_DISCORD_CONFIG_AVAILABLE)return;
+  const overlay=documentControlModal("Configuração do Discord","Exclusivo do Diretor",'<div data-discord-config-body></div><p role="status" data-discord-config-status></p>');
+  const body=overlay.querySelector("[data-discord-config-body]"),status=overlay.querySelector("[data-discord-config-status]");
+  const req=async (action,extra={})=>(await documentControlRequest({action:"discord_config_"+action,...extra})).json();
+  const esc=v=>escapeHTML(String(v??""));
+  let model=null,scope="current",busy=false,dirty=false,opened=new Set();
+  const activeChecks=new Map();
+  function input(label,key,value,type="text",placeholder=""){
+    return '<label class="hp-discord-field">'+esc(label)+'<input type="'+type+'" data-config-key="'+esc(key)+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'" autocomplete="'+(type==="password"?"new-password":"off")+'" spellcheck="false"></label>';
+  }
+  function section(key,title,content){
+    return '<details class="finance-card hp-discord-section" data-section="'+key+'" '+(opened.has(key)?"open":"")+'><summary><strong>'+esc(title)+'</strong></summary><div class="hp-discord-fields">'+content+'</div></details>';
+  }
+  function draw(){
+    if(!overlay.isConnected||!model)return;
+    const c=model.current,d=model.draft,prep=scope==="draft";
+    const sections=[...new Set(c.channels.map(x=>x.section))];
+    const controls='<div class="finance-actions hp-discord-tabs"><button type="button" class="finance-button '+(!prep?"primary":"")+'" data-config-tab="current">Configuração atual</button><button type="button" class="finance-button '+(prep?"primary":"")+'" data-config-tab="draft">Preparar novo servidor</button></div>';
+    let roles=c.roles.map(r=>prep?input(r.name,"role."+r.key,d.roles[r.key]||""):'<div class="hp-discord-row"><span>'+esc(r.name)+'</span><span>'+esc(r.id||"Não configurado")+(r.consistent?"":' <small>Conferir vínculo</small>')+'</span></div>').join("");
+    let channels=sections.map((group,i)=>section("channels"+i,group,c.channels.filter(r=>r.section===group).map(r=>{
+      const q=d.channels[r.key],v=activeChecks.get(r.key);
+      return '<div class="hp-discord-destination"><strong>'+esc(r.name)+'</strong>'+
+        (prep?input("ID do canal","channel."+r.key,q.id)+input("Webhook","webhook."+r.key,"","password",q.has_webhook?"▫▫▫▫▫ — salvo; preencher para substituir":"URL do webhook do Discord")+(q.has_webhook?'<label class="hp-discord-remove"><input type="checkbox" data-config-clear="'+r.key+'"> Remover webhook deste rascunho</label>':""):'<p class="finance-muted">Canal: '+esc(v?.id||r.id||"Conferir para localizar")+'</p><p class="finance-muted">Webhook '+(r.configured?"configurado":"não configurado")+'</p>')+
+        '<div class="finance-actions"><button type="button" class="finance-button" data-config-check="'+r.key+'">Verificar webhook</button><span class="finance-muted">'+(prep?(q.verified?"✓ Verificado":"Não verificado"):(v?"✓ Verificado":""))+'</span></div></div>';
+    }).join(""))).join("");
+    body.innerHTML=controls+
+      '<div class="finance-card"><strong>'+(prep?"Configuração em preparação":"Servidor em uso")+'</strong><p class="finance-muted">'+(prep?"Salvar o rascunho não altera o servidor atual. A ativação será liberada após a integração dos vínculos.":esc(c.guild_id))+'</p></div>'+
+      (prep&&!model.key_ready?'<p role="alert">Configure a chave de proteção no Vercel para salvar.</p>':"")+
+      section("server","Servidor e autenticação",prep?input("Nome do servidor","server_name",d.server_name)+input("ID do servidor","guild_id",d.guild_id)+'<p class="finance-muted">A aplicação OAuth atual será reutilizada.</p>':'<p>ID do servidor: '+esc(c.guild_id)+'</p><p>Aplicação OAuth: '+esc(c.client_id)+'</p><p class="finance-muted">'+esc(c.redirect)+'</p>')+
+      section("roles","Cargos e permissões",roles)+channels+
+      section("emojis","Identidade visual e emojis",prep?input("Logo HP","emoji.hp",d.emojis.hp)+input("Logo Aeromédico","emoji.aero",d.emojis.aero):'<p>Logo HP: '+esc(c.emojis.hp||"Não configurado")+'</p><p>Logo Aeromédico: '+esc(c.emojis.aero||"Não configurado")+'</p>')+
+      section("history","Histórico de configurações",model.history.map(h=>'<p class="finance-muted">'+esc(new Date(h.registrado_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}))+' · '+esc(h.evento==="salvar"?"Rascunho salvo":"Webhook verificado")+' · v'+esc(h.versao)+'</p>').join("")||'<p class="finance-muted">Nenhuma alteração registrada.</p>')+
+      (prep?'<div class="finance-actions"><button type="button" class="finance-button primary" data-config-save '+(!model.key_ready?"disabled":"")+'>Salvar rascunho</button></div>':"");
+    body.querySelectorAll("[data-section]").forEach(el=>el.addEventListener("toggle",()=>{if(el.open)opened.add(el.dataset.section);else opened.delete(el.dataset.section);}));
+    if(busy)body.querySelectorAll("button,input").forEach(el=>el.disabled=true);
+  }
+  async function run(fn){
+    if(busy)return;
+    busy=true;
+    const disabled=new Map([...body.querySelectorAll("button,input")].map(x=>[x,x.disabled]));
+    disabled.forEach((_,x)=>x.disabled=true);
+    status.textContent="Aguarde…";
+    try{await fn();}catch(error){status.textContent=error.message||"Não foi possível concluir.";}
+    finally{busy=false;disabled.forEach((v,x)=>x.disabled=v);if(model&&!model.key_ready&&body.querySelector("[data-config-save]"))body.querySelector("[data-config-save]").disabled=true;}
+  }
+  body.addEventListener("input",()=>{if(scope==="draft")dirty=true;});
+  body.addEventListener("click",ev=>{
+    const b=ev.target.closest("button");if(!b||busy)return;
+    if(b.dataset.configTab){
+      if(dirty){status.textContent="Salve o rascunho antes de mudar de seção.";return;}
+      scope=b.dataset.configTab;status.textContent="";draw();return;
+    }
+    if(b.hasAttribute("data-config-save")){
+      const patch={roles:{},channels:{},emojis:{}};
+      for(const f of body.querySelectorAll("[data-config-key]")){
+        const [kind,key]=f.dataset.configKey.split("."),v=f.value.trim();
+        if(kind==="role")patch.roles[key]=v;
+        else if(kind==="emoji")patch.emojis[key]=v;
+        else if(kind==="channel"||kind==="webhook"){patch.channels[key]??={};if(kind==="channel")patch.channels[key].id=v;else if(v)patch.channels[key].webhook=v;}
+        else patch[kind]=v;
+      }
+      for(const f of body.querySelectorAll("[data-config-clear]:checked"))patch.channels[f.dataset.configClear].clear_webhook=true;
+      run(async()=>{
+        const r=await req("save",{version:model.version,patch});model.version=r.version;model.draft=r.draft;dirty=false;
+        model=await req("get");status.textContent="Rascunho salvo. O servidor atual permanece inalterado.";draw();
+        body.querySelectorAll("button,input").forEach(el=>{if(!el.hasAttribute("data-config-save")||model.key_ready)el.disabled=false;});
+      });return;
+    }
+    if(b.dataset.configCheck){
+      if(dirty){status.textContent="Salve o rascunho antes de verificar.";return;}
+      const key=b.dataset.configCheck;
+      run(async()=>{
+        const r=await req("check",{scope,key,version:model.version});
+        if(scope==="draft"){model.version=r.version;model.draft=r.draft;}else activeChecks.set(key,r);
+        status.textContent="Webhook confirmado sem publicação.";draw();
+        body.querySelectorAll("button,input").forEach(el=>{if(!el.hasAttribute("data-config-save")||model.key_ready)el.disabled=false;});
+      });
+    }
+  });
+  try{model=await req("get");draw();}catch(error){status.textContent=error.message;}
 });
