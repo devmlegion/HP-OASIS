@@ -2,7 +2,7 @@
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
-import json,sys,re,os
+import json,sys,re,os,hashlib,secrets
 
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
@@ -29,6 +29,11 @@ from rh_admissions import admissions_action
 from rh_progression import progression_action
 import rh_cmo
 from rh_presence import presence_action,grant as presence_grant,authorize as presence_authorize
+
+# O marcador só isola o histórico temporário do assistente. Não autentica.
+ASSISTANT_COOKIE="hp_assistente_sessao"
+def assistant_cookie(value="",clear=False):
+    return ASSISTANT_COOKIE+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax"+("; Max-Age=0" if clear else "")
 
 def homologacao():
     return (os.environ.get("VERCEL_ENV")=="preview" or os.environ.get("HP_HOMOLOGACAO")=="1")
@@ -150,7 +155,7 @@ class handler(BaseHTTPRequestHandler):
         if e.retry_after is not None:
             data["retry_after"]=e.retry_after
             headers.append(("Retry-After",str(e.retry_after)))
-        return self.reply(e.status,json.dumps(data,ensure_ascii=False),cookies=[cookie(SESSION_COOKIE,"",0)] if e.status in (401,403) else (),extra_headers=headers)
+        return self.reply(e.status,json.dumps(data,ensure_ascii=False),cookies=[cookie(SESSION_COOKIE,"",0),assistant_cookie(clear=True)] if e.status in (401,403) else (),extra_headers=headers)
     def redir(self,location,cookies=()):
         self.reply(303,cookies=cookies,location=location)
     def session_header(self):
@@ -185,7 +190,7 @@ class handler(BaseHTTPRequestHandler):
                 location,c=authorize(config);return self.redir(location,[c])
             if route=="callback":
                 cookies=callback(config,params,self.headers.get("Cookie",""))
-                return self.redir("/painel",cookies)
+                return self.redir("/painel",list(cookies)+[assistant_cookie(secrets.token_urlsafe(24))])
             if route in ("panel","script","style"):
                 actor=self.current(config)
                 exigir_direcao_homologacao(actor)
@@ -204,8 +209,17 @@ class handler(BaseHTTPRequestHandler):
                 filename,ctype=filenames[route]
                 source=(ROOT/filename).read_text(encoding="utf-8")
                 if route=="panel":source=panel_html(source,actor["access"])
-                if route=="script":source=panel_script(source,actor["access"],actor["signature_roles"],actor.get("rh_direction",False),actor["discord_id"])
-                return self.reply(200,source,ctype)
+                extra_cookies=[]
+                if route=="script":
+                    source=panel_script(source,actor["access"],actor["signature_roles"],actor.get("rh_direction",False),actor["discord_id"])
+                    if actor["access"]=="admin" and set(actor["signature_roles"])&{"director","directress"}:
+                        marker=read_cookie(self.headers.get("Cookie",""),ASSISTANT_COOKIE)
+                        if not isinstance(marker,str) or not re.fullmatch(r"[A-Za-z0-9_-]{32}",marker):
+                            marker=secrets.token_urlsafe(24)
+                            extra_cookies.append(assistant_cookie(marker))
+                        namespace=hashlib.sha256((str(actor["discord_id"])+":"+marker).encode()).hexdigest()
+                        source="const HP_ASSISTANT_SESSION = "+json.dumps(namespace)+";\n"+source
+                return self.reply(200,source,ctype,cookies=extra_cookies)
             if route=="session":
                 return self.json(200,self.current(config))
             return self.json(404,{"message":"Rota não encontrada."})
@@ -225,7 +239,7 @@ class handler(BaseHTTPRequestHandler):
             if self.headers.get("Origin")!=config.origin:
                 return self.json(403,{"message":"Origem da solicitação não autorizada."})
             if route=="logout":
-                return self.json(200,{"ok":True},[cookie(SESSION_COOKIE,"",0)])
+                return self.json(200,{"ok":True},[cookie(SESSION_COOKIE,"",0),assistant_cookie(clear=True)])
             actor=self.current_rh(config) if route in ("rh","cmo") else self.current(config)
             if route not in ("pdf","send","vaccination","pregnancy","repasse","rh","presence","cmo"):
                 return self.json(404,{"message":"Rota não encontrada."})
@@ -268,7 +282,10 @@ class handler(BaseHTTPRequestHandler):
                     if homologacao() and payload.get("action")=="assistant_save":
                         raise PermissionError("Alteração bloqueada na homologação.")
                     from rh_assistant import action as assistant_action
-                    return self.json(200,assistant_action(payload,actor))
+                    try:return self.json(200,assistant_action(payload,actor))
+                    except PermissionError:return self.json(403,{"message":"Acesso ao assistente não autorizado."})
+                    except ValueError as e:return self.json(400,{"message":str(e) if payload.get("action")=="assistant_save" else "Pergunta ou consulta inválida."})
+                    except Exception:return self.json(503,{"message":"Não foi possível confirmar a informação. Consulte o SIS-HPSUL."})
                 if str(payload.get("action","")).startswith("monthly_award_"):
                     if homologacao():raise PermissionError("Destaque bloqueado na homologação.")
                     from rh_monthly_award import action as award_action

@@ -1563,18 +1563,151 @@ function render() {
   syncCatalogNotice();
 }
 
+// Histórico exclusivamente da aba e da sessão autenticada; nunca no banco.
+const hpAssistantStoreKey="hpAssistantTemporaryV2";
+let hpAssistantHistory=[],hpAssistantContext=null,hpAssistantDialog=null,hpAssistantBusy=false,hpAssistantEpoch=0;
+const hpAssistantNamespace=typeof HP_ASSISTANT_SESSION==="string"?HP_ASSISTANT_SESSION:"";
+function hpAssistantClear(){
+  hpAssistantEpoch++;
+  hpAssistantHistory=[];hpAssistantContext=null;hpAssistantBusy=false;
+  try{sessionStorage.removeItem(hpAssistantStoreKey);}catch(_){}
+  if(hpAssistantDialog?.open)hpAssistantDialog.close();
+  hpAssistantDialog?.remove();hpAssistantDialog=null;
+}
+(function restoreHpAssistant(){
+  try{
+    const d=JSON.parse(sessionStorage.getItem(hpAssistantStoreKey)||"null");
+    if(!hpDirectionAccess||!hpAssistantNamespace||d?.session!==hpAssistantNamespace){
+      sessionStorage.removeItem(hpAssistantStoreKey);return;
+    }
+    if(Array.isArray(d.history))hpAssistantHistory=d.history.filter(m=>m&&typeof m.text==="string"&&m.text.length<=6000&&typeof m.user==="boolean");
+    if(["courses","second_copy"].includes(d.context))hpAssistantContext=d.context;
+  }catch(_){try{sessionStorage.removeItem(hpAssistantStoreKey);}catch(__){}}
+})();
+window.addEventListener("pagehide",()=>{if(hpAssistantDialog?.open)hpAssistantDialog.close();});
+function hpAssistantPersist(){
+  if(!hpAssistantNamespace)return;
+  try{sessionStorage.setItem(hpAssistantStoreKey,JSON.stringify({session:hpAssistantNamespace,history:hpAssistantHistory,context:hpAssistantContext}));}catch(_){}
+}
+function hpAssistantPlain(value){
+  const s=value.normalize("NFKC");
+  return value.trim().length>0&&value.trim().length<=300&&
+    !/(?:https?\s*:|www\s*\.|[\w-]+\.(?:com|net|org|br|io|app|gg|dev|site|gov|edu|xyz|me|co|info|online|link)\b|:\/\/|[\\@<>{}`\[\]]|\b(?:javascript|data|file|ftp|mailto)\s*:)/i.test(s)&&
+    !/\S{45,}/u.test(s)&&/^[\p{Script=Latin}\p{M}0-9 \n\r\t.,;:!?()'"\-–—/%+$ºª°&•]+$/u.test(s);
+}
+async function hpAssistantRequest(payload){
+  const response=await fetch("/api/rh",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  if(response.status===401||response.status===403){hpAssistantClear();throw new Error("Acesso ao assistente não autorizado.");}
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||!result?.ok)throw new Error(result?.message||"Não foi possível consultar a informação.");
+  return result;
+}
+function hpAssistantFooter(){
+  const footer=document.createElement("footer");
+  footer.className="hp-assistant-footer";
+  footer.innerHTML='<svg role="img" aria-label="Hospital do Sul" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 9h6m-3-3v6M8 21v-5h8v5"/></svg><span>Hospital do Sul • SIS-HPSUL</span><svg role="img" aria-label="Aeromédico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18m-9 0v3M3 12l4 1h3m-7-1V9m0 3v3m7-7h5a5 5 0 0 1 5 5v2H9a3 3 0 0 1-3-3l4-4Zm-1 7v3m8-3v3M6 19h14"/></svg>';
+  return footer;
+}
+function openHpAssistant(start="ask",returnFocus=null){
+  if(start==="manage"){openHpAssistantManagement(returnFocus);return;}
+  if(!hpDirectionAccess||document.body.classList.contains("modal-open")||
+     document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible, dialog[open]"))return;
+  const teaser=document.getElementById("hpAssistantTeaser");
+  if(!teaser)return;
+  const focusTarget=returnFocus||document.getElementById("hpAssistantTeaserOpen");
+  const dialog=document.createElement("dialog");
+  hpAssistantDialog=dialog;
+  dialog.className="hp-assistant-teaser hp-assistant-chat";
+  dialog.setAttribute("aria-labelledby","hpAssistantChatTitle");
+  const header=teaser.querySelector("header").cloneNode(true);
+  header.querySelector("h2").id="hpAssistantChatTitle";
+  header.querySelector(".hp-assistant-heading p").textContent="Fase de testes • Direção";
+  const close=header.querySelector("button");
+  close.removeAttribute("id");close.setAttribute("aria-label","Minimizar assistente");close.title="Minimizar assistente";close.textContent="−";
+  dialog.append(header);
+  const main=document.createElement("div");
+  main.className="hp-assistant-chat-body";
+  main.innerHTML='<div class="hp-assistant-conversation" aria-live="polite" aria-relevant="additions" role="log"></div><p class="hp-assistant-chat-status" role="status"></p><form class="hp-assistant-question"><textarea aria-label="Digite sua mensagem" name="pergunta" maxlength="300" rows="2" placeholder="Digite sua mensagem..." required disabled></textarea><button type="submit" title="Enviar mensagem" aria-label="Enviar mensagem" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 7 17M22 2l-7 20-4-9-9-4 20-7Z"/></svg></button></form>';
+  dialog.append(main,hpAssistantFooter());
+  document.body.append(dialog);
+  const conversation=main.querySelector(".hp-assistant-conversation"), form=main.querySelector("form"), input=form.elements.pergunta, send=form.querySelector("button"), status=main.querySelector("[role=status]");
+  let closed=false,authorized=false;
+  const greeting="Olá! Como posso ajudar você hoje?";
+  function renderChat(){
+    if(closed||!authorized)return;
+    conversation.replaceChildren();
+    for(const m of [{user:false,text:greeting},...hpAssistantHistory]){
+      const p=document.createElement("p");
+      p.className="hp-assistant-message"+(m.user?" hp-assistant-message-user":"");
+      p.textContent=m.text;conversation.append(p);
+    }
+    conversation.scrollTop=conversation.scrollHeight;
+    input.disabled=false;send.disabled=hpAssistantBusy;
+    status.textContent=hpAssistantBusy?"Consultando a base oficial...":"";
+  }
+  dialog.addEventListener("hp-assistant-update",renderChat);
+  function notifyChat(){
+    hpAssistantDialog?.dispatchEvent(new Event("hp-assistant-update"));
+  }
+  function dismiss(){
+    if(closed)return;
+    closed=true;
+    if(dialog.open)dialog.close();
+    dialog.remove();
+    if(hpAssistantDialog===dialog)hpAssistantDialog=null;
+    if(!document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible, dialog[open]"))document.body.classList.remove("modal-open");
+    focusTarget?.focus({preventScroll:true});
+  }
+  close.addEventListener("click",dismiss);
+  dialog.addEventListener("cancel",e=>{e.preventDefault();dismiss();});
+  dialog.addEventListener("keydown",e=>{if(e.key==="Escape")e.stopPropagation();});
+  dialog.addEventListener("close",dismiss);
+  input.addEventListener("keydown",e=>{
+    if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!hpAssistantBusy)form.requestSubmit();}
+  });
+  // No files or images may be dropped or pasted; text only.
+  input.addEventListener("paste",e=>{
+    if([...e.clipboardData.items].some(i=>i.kind==="file")||!hpAssistantPlain(e.clipboardData.getData("text/plain"))){e.preventDefault();status.textContent="Somente texto institucional, sem links ou anexos.";}
+  });
+  input.addEventListener("drop",e=>{e.preventDefault();status.textContent="Não são aceitos arquivos ou conteúdo arrastado.";});
+  form.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const q=input.value.trim();
+    if(!authorized||hpAssistantBusy)return;
+    if(!hpAssistantPlain(q)){status.textContent="Envie somente texto relacionado ao SIS-HPSUL, sem links, anexos ou códigos.";return;}
+    hpAssistantBusy=true;input.value="";const epoch=hpAssistantEpoch;
+    hpAssistantHistory.push({user:true,text:q});hpAssistantPersist();notifyChat();
+    try{
+      const d=await hpAssistantRequest({action:"assistant_ask",pergunta:q,contexto:hpAssistantContext});
+      if(epoch!==hpAssistantEpoch)return;
+      hpAssistantHistory.push({user:false,text:d.resposta});
+      hpAssistantContext=["courses","second_copy"].includes(d.contexto)?d.contexto:null;
+    }catch(error){if(epoch!==hpAssistantEpoch)return;hpAssistantHistory.push({user:false,text:error.message});hpAssistantContext=null;}
+    finally{
+      if(epoch===hpAssistantEpoch){hpAssistantBusy=false;hpAssistantPersist();notifyChat();if(!closed)input.focus();}
+    }
+  });
+  try{dialog.showModal();}catch{dialog.remove();hpAssistantDialog=null;return;}
+  document.body.classList.add("modal-open");
+  status.textContent="Verificando acesso...";
+  void hpAssistantRequest({action:"assistant_open"}).then(()=>{
+    if(closed)return;authorized=true;renderChat();input.focus();
+  }).catch(e=>{if(!closed)status.textContent=e.message;});
+}
+
 // Assistente funcional: exclusivamente Diretor e Diretora. O teaser original
 // continua inalterado para os demais funcionários.
-function openHpAssistant(start="ask",returnFocus=null){
+function openHpAssistantManagement(returnFocus=null){
   if(!hpDirectionAccess||document.body.classList.contains("modal-open")||
      document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible, dialog[open]"))return;
   const teaser=document.getElementById("hpAssistantTeaser");
   if(!teaser)return;
   const dialog=document.createElement("dialog");
-  dialog.className="hp-assistant-teaser hp-assistant-functional";
+  dialog.className="hp-assistant-teaser hp-assistant-functional hp-assistant-management-only";
   dialog.setAttribute("aria-labelledby","hpAssistantFunctionalTitle");
   const header=teaser.querySelector("header").cloneNode(true);
   header.querySelector("h2").id="hpAssistantFunctionalTitle";
+  header.querySelector("h2").textContent="Base de conhecimento";
   header.querySelector(".hp-assistant-heading p").textContent="Fase de testes • Direção";
   const close=header.querySelector("button");
   close.removeAttribute("id");
@@ -1582,19 +1715,7 @@ function openHpAssistant(start="ask",returnFocus=null){
   dialog.append(header);
   const main=document.createElement("div");
   main.className="hp-assistant-functional-main";
-  main.innerHTML=`<div class="finance-tabs hp-assistant-tabs">
-    <button type="button" data-assistant-tab="ask">Perguntar</button>
-    <button type="button" data-assistant-tab="manage">Base de conhecimento</button>
-  </div>
-  <section data-assistant-panel="ask">
-    <div class="hp-assistant-messages hp-assistant-conversation" aria-live="polite"></div>
-    <form class="hp-assistant-question">
-      <label for="hpAssistantQuestion">Sua pergunta sobre o SIS-HPSUL</label>
-      <textarea id="hpAssistantQuestion" name="pergunta" maxlength="300" rows="2" required placeholder="Ex.: Quando uma solicitação de curso vence?"></textarea>
-      <button type="submit" class="finance-button primary">Perguntar</button>
-    </form>
-  </section>
-  <section data-assistant-panel="manage" hidden>
+  main.innerHTML=`  <section data-assistant-panel="manage">
     <div class="hp-assistant-management">
       <label>Resposta oficial<select name="artigo"><option value="">Nova resposta</option></select></label>
       <form class="hp-assistant-editor">
@@ -1610,25 +1731,13 @@ function openHpAssistant(start="ask",returnFocus=null){
       <p role="status" data-assistant-manage-status></p>
     </div>
   </section>`;
-  dialog.append(main,teaser.querySelector("footer").cloneNode(true));
+  dialog.append(main,hpAssistantFooter());
   document.body.append(dialog);
-  const ask=main.querySelector(".hp-assistant-question"), conversation=main.querySelector(".hp-assistant-conversation");
   const editor=main.querySelector(".hp-assistant-editor"), picker=main.querySelector('[name="artigo"]');
   const status=main.querySelector("[data-assistant-manage-status]");
   const submit=editor.querySelector('button[type="submit"]');
   let articles=[], current=null, loaded=false, busy=false, closed=false;
-  function bubble(value,user=false,caption=""){
-    const b=document.createElement("div");
-    b.className="hp-assistant-bubble"+(user?" hp-assistant-user-bubble":"");
-    if(caption){const c=document.createElement("small");c.textContent=caption;b.append(c);}
-    const p=document.createElement("div");p.textContent=value;b.append(p);
-    conversation.append(b);conversation.scrollTop=conversation.scrollHeight;
-    return b;
-  }
-  bubble("Olá! Posso responder perguntas sobre o SIS-HPSUL com base nas orientações oficiais cadastradas pela Direção.");
-  async function request(payload){
-    return (await documentControlRequest(payload)).json();
-  }
+  async function request(payload){return hpAssistantRequest(payload);}
   function selectArticle(){
     current=articles.find(a=>String(a.id)===picker.value)||null;
     editor.elements.categoria.value=current?.categoria||editor.elements.categoria.options[0]?.value||"";
@@ -1653,28 +1762,7 @@ function openHpAssistant(start="ask",returnFocus=null){
     }catch(error){if(!closed){loaded=false;status.textContent=error.message;}}
     finally{if(!closed){submit.disabled=!loaded;picker.disabled=!loaded;}}
   }
-  function tab(name){
-    main.querySelectorAll("[data-assistant-tab]").forEach(b=>{
-      const active=b.dataset.assistantTab===name;b.classList.toggle("active",active);b.setAttribute("aria-pressed",String(active));
-    });
-    main.querySelectorAll("[data-assistant-panel]").forEach(s=>s.hidden=s.dataset.assistantPanel!==name);
-    if(name==="manage"&&!loaded&&!picker.disabled)void load();
-  }
-  main.querySelectorAll("[data-assistant-tab]").forEach(b=>b.addEventListener("click",()=>tab(b.dataset.assistantTab)));
   picker.addEventListener("change",selectArticle);
-  ask.addEventListener("submit",async e=>{
-    e.preventDefault();
-    const q=ask.elements.pergunta.value.trim(), button=ask.querySelector("button");
-    if(!q||button.disabled)return;
-    button.disabled=true;ask.elements.pergunta.value="";bubble(q,true);
-    const pending=bubble("Consultando a base oficial...");
-    try{
-      const d=await request({action:"assistant_ask",pergunta:q});
-      if(closed)return;
-      pending.remove();bubble(d.resposta,false,d.encontrada?d.categoria:"");
-    }catch(error){if(!closed){pending.remove();bubble(error.message);}}
-    finally{if(!closed){button.disabled=false;ask.elements.pergunta.focus();}}
-  });
   editor.addEventListener("submit",async e=>{
     e.preventDefault();if(!loaded||busy)return;
     const f=editor.elements;
@@ -1706,14 +1794,21 @@ function openHpAssistant(start="ask",returnFocus=null){
   dialog.addEventListener("close",dismiss);
   try{dialog.showModal();}catch{dialog.remove();return;}
   document.body.classList.add("modal-open");
-  tab(start);
+  void load();
 }
+
 
 // Original first-look announcement for other employees.
 (function bindAssistantTeaser(){
   const opener=document.getElementById("hpAssistantTeaserOpen");
   const dialog=document.getElementById("hpAssistantTeaser");
   if(!opener||!dialog||typeof dialog.showModal!=="function")return;
+  setInterval(()=>{
+    if(document.hidden||document.querySelector("dialog[open],.finance-overlay:not([hidden]),.patient-overlay.visible,.summary-overlay.visible")||document.body.classList.contains("modal-open")||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return;
+    opener.classList.add("hp-assistant-vibrate");
+    setTimeout(()=>opener.classList.remove("hp-assistant-vibrate"),1000);
+  },120000);
+
   const parts=Array.from(dialog.querySelectorAll("[data-teaser-part]"));
   const messages=dialog.querySelector(".hp-assistant-messages");
   const closer=document.getElementById("hpAssistantTeaserClose");
@@ -2254,6 +2349,7 @@ async function checkHpSession() {
   try {
     const response = await fetch("/api/auth/session", {cache:"no-store"});
     if (response.status === 401 || response.status === 403) {
+      hpAssistantClear();
       if (typeof clearGeneratedPatientFiles === "function") clearGeneratedPatientFiles();
       window.location.replace("/?erro=acesso");
       return;
@@ -2261,13 +2357,14 @@ async function checkHpSession() {
     if (response.ok) {
       const data = await response.json();
       if (typeof HP_ACCESS_LEVEL !== "undefined" && (data.access !== HP_ACCESS_LEVEL || JSON.stringify(data.signature_roles || []) !== JSON.stringify(HP_SIGNATURE_ROLES))) {
+        hpAssistantClear();
         if (typeof clearGeneratedPatientFiles === "function") clearGeneratedPatientFiles();
         window.location.replace("/painel");
         return;
       }
       if (hpSessionTimer) clearTimeout(hpSessionTimer);
       const remaining = Math.max(0, data.expires * 1000 - Date.now());
-      hpSessionTimer = setTimeout(() => window.location.replace("/?erro=acesso"), remaining);
+      hpSessionTimer = setTimeout(() => {hpAssistantClear();window.location.replace("/?erro=acesso");}, remaining);
     } else if (response.status === 503 || response.status === 429) {
       const seconds = Number(response.headers.get("Retry-After"));
       if (Number.isFinite(seconds) && seconds > 0) {

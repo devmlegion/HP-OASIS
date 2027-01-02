@@ -2483,3 +2483,50 @@ body::before { inset: 10% 7.5%; background-size: contain; }
 .hp-assistant-management small,.hp-assistant-management [role=status]{font-size:12px;line-height:1.4;color:var(--muted)}
 .hp-assistant-management [role=status]{overflow-wrap:anywhere}
 @media(max-width:600px){.hp-assistant-functional-main{padding:10px 12px}.hp-assistant-conversation{max-height:30vh}}
+
+/* V2: apenas a janela funcional. A apresentação dos demais permanece original. */
+.hp-assistant-chat{
+  --hp-chat-frame:#17334b;--hp-chat-body:#0c1929;--hp-chat-text:#ecf1f7;
+  --hp-chat-user:#a5deff;--hp-chat-muted:#a5bdd3;--hp-chat-line:#395670;--hp-chat-input:#112638;
+}
+:root[data-theme="light"] .hp-assistant-chat{
+  --hp-chat-frame:#d7e6f4;--hp-chat-body:#f5f9fd;--hp-chat-text:#182b3c;
+  --hp-chat-user:#28649a;--hp-chat-muted:#496781;--hp-chat-line:#b5ccdf;--hp-chat-input:#fff;
+}
+.hp-assistant-chat.hp-assistant-teaser[open]{
+  width:min(530px,calc(100% - 24px));height:85vh;height:85dvh;
+  max-height:calc(100dvh - 24px);background:var(--hp-chat-frame);
+  border:1px solid var(--hp-chat-line);color:var(--hp-chat-text);border-radius:15px;
+}
+.hp-assistant-chat .hp-assistant-header{
+  min-height:44px;box-sizing:border-box;padding:5px 12px;gap:8px;
+  background:var(--hp-chat-frame);border-bottom:1px solid var(--hp-chat-line);flex:none
+}
+.hp-assistant-chat .hp-assistant-mark{width:28px;height:28px;border-radius:6px;color:var(--hp-chat-user);background:transparent}
+.hp-assistant-chat .hp-assistant-mark svg{width:23px;height:23px}
+.hp-assistant-chat .hp-assistant-heading h2{font-size:13px;line-height:1.2;margin:0}
+.hp-assistant-chat .hp-assistant-heading p{font-size:10px;color:var(--hp-chat-muted);margin:2px 0 0}
+.hp-assistant-chat .hp-assistant-close{width:30px;height:30px;font-size:20px;color:var(--hp-chat-muted)}
+.hp-assistant-chat-body{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--hp-chat-body);padding:12px 14px 10px;gap:8px}
+.hp-assistant-chat .hp-assistant-conversation{flex:1;min-height:0;max-height:none;overflow:auto;display:flex;flex-direction:column;align-items:stretch;gap:16px;padding:4px 3px;overscroll-behavior:contain}
+.hp-assistant-message{margin:0;padding:0;color:var(--hp-chat-text);font-size:14px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
+.hp-assistant-message-user{color:var(--hp-chat-user);text-align:right;font-weight:500}
+.hp-assistant-chat-status{min-height:0;margin:0;font-size:11px;color:var(--hp-chat-muted);overflow-wrap:anywhere}
+.hp-assistant-chat-status:empty{display:none}
+.hp-assistant-chat .hp-assistant-question{display:flex;gap:6px;align-items:center;border:1px solid var(--hp-chat-line);border-radius:10px;background:var(--hp-chat-input);padding:5px 7px;flex:none}
+.hp-assistant-chat .hp-assistant-question:focus-within{border-color:var(--hp-chat-user)}
+.hp-assistant-chat .hp-assistant-question textarea{flex:1;min-width:0;width:100%;max-height:100px;resize:none;background:transparent;border:0;outline:none;color:var(--hp-chat-text);font:inherit;font-size:14px;line-height:1.4;padding:7px 4px}
+.hp-assistant-chat .hp-assistant-question textarea::placeholder{color:var(--hp-chat-muted)}
+.hp-assistant-chat .hp-assistant-question button{width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:var(--hp-chat-user);cursor:pointer;flex:none}
+.hp-assistant-chat .hp-assistant-question button svg{width:22px;height:22px}
+.hp-assistant-chat .hp-assistant-question button:disabled{opacity:.45;cursor:not-allowed}
+.hp-assistant-chat .hp-assistant-question button:focus-visible{outline:2px solid var(--hp-chat-user)}
+.hp-assistant-chat .hp-assistant-footer,.hp-assistant-management-only .hp-assistant-footer{
+  min-height:24px;box-sizing:border-box;grid-template-columns:18px minmax(0,1fr) 18px;padding:3px 10px;gap:5px;font-size:10px
+}
+.hp-assistant-chat .hp-assistant-footer{color:var(--hp-chat-muted);background:var(--hp-chat-frame);border-top:1px solid var(--hp-chat-line)}
+.hp-assistant-chat .hp-assistant-footer svg,.hp-assistant-management-only .hp-assistant-footer svg{width:14px;height:14px;display:block;justify-self:center}
+.hp-assistant-launch.hp-assistant-vibrate svg{animation:hpAssistantVibrate 1s ease-in-out}
+@keyframes hpAssistantVibrate{0%,60%,100%{transform:translateX(0)}8%,24%,40%{transform:translateX(-2px) rotate(-5deg)}16%,32%,48%{transform:translateX(2px) rotate(5deg)}}
+@media(max-width:600px){.hp-assistant-chat.hp-assistant-teaser[open]{height:85dvh;width:calc(100% - 20px)}.hp-assistant-chat-body{padding:10px}.hp-assistant-message{font-size:13px}.hp-assistant-chat .hp-assistant-question textarea{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.hp-assistant-launch.hp-assistant-vibrate svg{animation:none!important}}
