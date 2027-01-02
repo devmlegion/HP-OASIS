@@ -2499,7 +2499,7 @@ body::before { inset: 10% 7.5%; background-size: contain; }
   border:1px solid var(--hp-chat-line);color:var(--hp-chat-text);border-radius:15px;
 }
 .hp-assistant-chat .hp-assistant-header{
-  min-height:44px;box-sizing:border-box;padding:5px 12px;gap:8px;
+  min-height:60px;box-sizing:border-box;padding:5px 12px;gap:8px;
   background:var(--hp-chat-frame);border-bottom:1px solid var(--hp-chat-line);flex:none
 }
 .hp-assistant-chat .hp-assistant-mark{width:28px;height:28px;border-radius:6px;color:var(--hp-chat-user);background:transparent}
@@ -2522,7 +2522,7 @@ body::before { inset: 10% 7.5%; background-size: contain; }
 .hp-assistant-chat .hp-assistant-question button:disabled{opacity:.45;cursor:not-allowed}
 .hp-assistant-chat .hp-assistant-question button:focus-visible{outline:2px solid var(--hp-chat-user)}
 .hp-assistant-chat .hp-assistant-footer,.hp-assistant-management-only .hp-assistant-footer{
-  min-height:24px;box-sizing:border-box;grid-template-columns:18px minmax(0,1fr) 18px;padding:3px 10px;gap:5px;font-size:10px
+  min-height:44px;box-sizing:border-box;grid-template-columns:18px minmax(0,1fr) 18px;padding:3px 10px;gap:5px;font-size:10px
 }
 .hp-assistant-chat .hp-assistant-footer{color:var(--hp-chat-muted);background:var(--hp-chat-frame);border-top:1px solid var(--hp-chat-line)}
 .hp-assistant-chat .hp-assistant-footer svg,.hp-assistant-management-only .hp-assistant-footer svg{width:14px;height:14px;display:block;justify-self:center}

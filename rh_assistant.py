@@ -66,9 +66,50 @@ def official_text(value,limit):
     return text_ok(value,limit) and not re.search(r"[0-9]{17,}|(?:sb_secret_|sk-[A-Za-z0-9]|eyJ[A-Za-z0-9])|(?:senha|token|webhook|gabarito|credencial)\s*(?:[:=]|é\s|e\s)",value,re.I)
 
 
+# Restricted topics are never answered with detail, even for the Direction.
+# Only exact, preapproved educational navigation questions about assessments
+# are allowed; no fuzzy matching in this category.
+ASSESSMENT_SAFE = {
+    "preciso realizar uma prova teorica",
+    "preciso fazer uma prova teorica",
+    "tenho que fazer uma prova",
+    "preciso realizar a prova teorica",
+    "como acesso o material de estudo",
+}
+PRIVATE_TOPICS = re.compile(r"\b(?:salari\w*|remuneracao|vencimentos salariais|holerite|ranking\w*|classificacao de vendas|posicao no ranking|apostil\w*|gabarit\w*|prova\w*|quest(?:ao|oes)|acertos?|alternativas?|tentativas?|nota da avaliacao|painel administrativo|base (?:de conhecimento|do assistente)|credencia\w*)\b")
+NEGATION = re.compile(r"\b(?:nao|nunca|sem|exceto|salvo|menos|contrario|inverso|apenas se)\b")
+SAFE_NEGATIVE = {
+    "posso emitir laudo de psicologia sem consulta",
+    "laudo psicologia sem consulta",
+    "especializacao iniciada pode ser cancelada por prazo",
+    "o que fazer quando nao ha uma resposta oficial cadastrada",
+    "o que fazer se o envio de um documento nao for confirmado",
+}
 def blocked(value):
-    return bool(DENY.search(normalize(value)))
+    q=normalize(value)
+    return bool(DENY.search(q) or (PRIVATE_TOPICS.search(q) and q not in ASSESSMENT_SAFE) or (NEGATION.search(q) and q not in SAFE_NEGATIVE))
 
+# Equivalences are directional and conservative. Never remove actor, negation,
+# quantities or unknown meaningful words from a question to manufacture a match.
+EQUIVALENT = {
+ "gravo":"registrar","gravar":"registrar","registro":"registrar","registra":"registrar","lanco":"registrar","lancar":"registrar",
+ "venda":"vendas","comercializacao":"vendas","consulto":"consultar","vejo":"consultar","ver":"consultar",
+ "solicito":"solicitar","peco":"solicitar","pedir":"solicitar","curso":"cursos","formacao":"cursos","formacoes":"cursos",
+ "informo":"informar","comunico":"informar","comunicar":"informar","ausencias":"ausencia","afastamento":"ausencia",
+ "depositos":"deposito",
+}
+SAFE_FILLER=set("como onde eu faco para a o as os um uma de da do das dos no na em por favor".split())
+def canonical(value):
+    return tuple(EQUIVALENT.get(t,t) for t in normalize(value).split() if t not in SAFE_FILLER)
+
+# The supervised queue accepts only a closed vocabulary; raw input is never
+# persisted, and rejected/unknown content cannot be used to teach the system.
+REVIEW_VOCAB=set("como onde consultar exportar relatorio vendas repasses cursos ficha funcional ausencia depositos deposito imprimir registrar acompanhar solicitar emitir cancelar horario retorno minhas meus meu minha".split())
+def review_candidate(value):
+    if not text_ok(value) or blocked(value):return None
+    words=normalize(value).split()
+    if not 2<=len(words)<=12 or any(w not in REVIEW_VOCAB for w in words):return None
+    return " ".join(words)
 
 def distance1(a,b):
     """One insertion, deletion, replacement or adjacent transposition."""
@@ -84,22 +125,29 @@ def distance1(a,b):
 def score_phrase(question,phrase):
     q,p=normalize(question),normalize(phrase)
     if q==p:return 1000
-    a,b=tokens(question),tokens(phrase)
+    if PRIVATE_TOPICS.search(q) or PRIVATE_TOPICS.search(p) or NEGATION.search(q) or NEGATION.search(p):return 0
+    a,b=canonical(question),canonical(phrase)
     if not a or not b:return 0
-    if a==b and len(a)>=2:return 800
-    # Only a single small typo, and no extra semantic words.
+    if a==b and len(a)>=2:return 900
+    # A single typo in a non-sensitive canonical word, with every other
+    # word retained in order. No bag-of-words or arbitrary substring match.
     if len(a)==len(b) and len(a)>=2:
-        x,y=a-b,b-a
-        if len(x)==len(y)==1 and distance1(next(iter(x)),next(iter(y))):return 700
+        differences=[(x,y) for x,y in zip(a,b) if x!=y]
+        if len(differences)==1 and distance1(*differences[0]):
+            if not any(distance1(differences[0][0],x) for x in ("senha","ranking","salario","apostila","gabarito","prova","questao","paciente","diretor")):
+                return 700
     return 0
 
+RESPONSE_PRIVATE = re.compile(r"\b(?:salari\w*|ranking\w*|gabarit\w*|apostil\w*|painel administrativo|base (?:de conhecimento|do assistente)|[0-9]+ (?:questoes|acertos|tentativas)|(?:minimo|percentual) (?:de )?(?:acertos|aprovacao))\b")
+def response_safe(value):
+    return official_text(value,3000) and not RESPONSE_PRIVATE.search(normalize(value))
 
 def find_answer(question,rows):
     candidates=[]
     for r in rows:
         if r.get("ativo") is not True or r.get("acesso") not in ("direcao","funcionarios"):continue
         if not isinstance(r.get("pergunta"),str) or not isinstance(r.get("resposta"),str) or not isinstance(r.get("palavras_chave"),list):continue
-        if not official_text(r["resposta"],3000):continue
+        if not response_safe(r["resposta"]):continue
         phrases=[r["pergunta"],*[x for x in r["palavras_chave"] if isinstance(x,str)]]
         score=max((score_phrase(question,p) for p in phrases),default=0)
         if score:candidates.append((score,r))
@@ -247,11 +295,20 @@ def available_courses(repo,uid):
 
 def ask(q,context,rows,repo,uid,role,actor):
     if not text_ok(q) or blocked(q):return answer(INPUT_ERROR if not text_ok(q) else RESTRICTED,False)
+    normalized=normalize(q)
+    if normalized in ASSESSMENT_SAFE:
+        if normalized=="como acesso o material de estudo":
+            return answer("Consulte o material oficial disponibilizado no SIS-HPSUL, conforme as opções autorizadas.")
+        return answer("Você deverá realizar a prova teórica da especialização quando estiver disponível.")
+    # Exact families for common colloquial full sentences. Preserve meaning:
+    # only allow additional words from a small approved form, never arbitrary.
+    if re.fullmatch(r"vendi [0-9]{1,4} kits?(?: ontem| hoje)? e esqueci de (?:gravar|registrar)(?: onde faco isso)?",normalized):
+        q="Como registrar uma venda?"
     # Fixed intent routes. Context is a finite hint, never an identity or permission.
     if max(score_phrase(q,p) for p in ["quais cursos estao abertos","quais cursos posso solicitar","ver cursos disponiveis","cursos que posso solicitar","quais cursos estao disponiveis"])>=800 and ("quais" in normalize(q).split() or "disponiveis" in normalize(q).split() or "posso" in normalize(q).split()):
         try:return answer(available_courses(repo,uid),True,"courses")
         except Exception:return answer(UNAVAILABLE,False)
-    if matches(q,["meu cargo","qual e meu cargo","qual cargo eu tenho","qual meu cargo atual"]):
+    if matches(q,["meu cargo","qual e meu cargo","qual cargo eu tenho","qual meu cargo atual","qual e meu cargo atual"]):
         return answer("Seu cargo funcional registrado é "+role+".")
     for intent,phrases in (
         ("completed",["quais cursos ja conclui","minhas formacoes concluidas","meus cursos concluidos","quais cursos eu conclui"]),
@@ -296,17 +353,30 @@ def ask(q,context,rows,repo,uid,role,actor):
     return answer(row["resposta"],True,"courses" if row["categoria"]=="Cursos e especializações" else None)
 
 
-def action(payload,actor,repo=None):
+def action(payload,actor,repo=None,record_unanswered=True):
     if actor.get("access")!="admin" or not set(actor.get("signature_roles",())) & {"director","directress"}:
         raise PermissionError("Assistente exclusivo de Diretor e Diretora nesta fase.")
     if repo is None:
         from supabase_repository import SupabaseRepository
         repo=SupabaseRepository()
     op=payload.get("action")
-    fields={"assistant_open":{"action"},"assistant_list":{"action"},"assistant_ask":{"action","pergunta","contexto"},"assistant_save":{"action","id","versao","categoria","pergunta","resposta","palavras_chave","ativo","acesso"}}
+    fields={"assistant_open":{"action"},"assistant_list":{"action"},"assistant_ask":{"action","pergunta","contexto"},"assistant_save":{"action","id","versao","categoria","pergunta","resposta","palavras_chave","ativo","acesso"},"assistant_review_list":{"action"},"assistant_review_discard":{"action","id"},"assistant_review_link":{"action","id","artigo_id"}}
     if not isinstance(op,str) or op not in fields or set(payload)-fields[op]:raise ValueError("Operação do assistente inválida.")
     uid,role=direction(actor,repo)
     if op=="assistant_open":return {"ok":True}
+    if op=="assistant_review_list":
+        data=repo._request("rpc/hp_assistente_revisao_listar_v3",payload={"p_responsavel":uid})
+        if not isinstance(data,list):raise ValueError("Revisão indisponível.")
+        return {"ok":True,"perguntas":data}
+    if op in ("assistant_review_discard","assistant_review_link"):
+        if not record_unanswered:raise PermissionError("Alteração indisponível na homologação.")
+        review_id=payload.get("id")
+        target=payload.get("artigo_id")
+        if type(review_id) is not int or review_id<1 or (op=="assistant_review_link" and (type(target) is not int or target<1)):
+            raise ValueError("Registro inválido.")
+        repo._request("rpc/hp_assistente_revisao_decidir_v3",payload={"p_responsavel":uid,"p_id":review_id,"p_artigo":target})
+        return {"ok":True}
+
     if op in ("assistant_list","assistant_ask"):
         if op=="assistant_ask":
             q=payload.get("pergunta");ctx=payload.get("contexto")
@@ -315,7 +385,16 @@ def action(payload,actor,repo=None):
         data=repo._request("rpc/hp_assistente_listar_v1",payload={"p_responsavel":uid})
         if not isinstance(data,list):raise ValueError("Base de conhecimento indisponível.")
         if op=="assistant_list":return {"ok":True,"artigos":data,"categorias":list(CATEGORIES)}
-        return ask(q,ctx,data,repo,uid,role,actor)
+        result=ask(q,ctx,data,repo,uid,role,actor)
+        if record_unanswered and result["resposta"]==FALLBACK:
+            candidate=review_candidate(q)
+            if candidate:
+                try:
+                    repo._request("rpc/hp_assistente_revisao_registrar_v3",payload={"p_responsavel":uid,"p_frase":candidate})
+                except Exception:
+                    # Optional review logging cannot interrupt the official answer.
+                    pass
+        return result
     ident,version=payload.get("id"),payload.get("versao")
     if ident is not None and (type(ident) is not int or ident<1 or type(version) is not int or version<1):raise ValueError("Registro inválido.")
     if ident is None and version is not None:raise ValueError("Registro inválido.")
@@ -328,6 +407,7 @@ def action(payload,actor,repo=None):
     if type(active) is not bool or scope not in ("direcao","funcionarios"):raise ValueError("Controle de acesso inválido.")
     question=field(payload.get("pergunta"),300,"Pergunta")
     response=field(payload.get("resposta"),3000,"Resposta")
+    if not response_safe(response):raise ValueError("Resposta possui conteúdo não autorizado.")
     # Management is a separate authorized action; chat never dispatches it.
     data=repo._request("rpc/hp_assistente_salvar_v1",payload={"p_responsavel":uid,"p_id":ident,"p_versao":version,
         "p_categoria":category,"p_pergunta":question,"p_resposta":response,"p_palavras_chave":aliases,"p_ativo":active,"p_acesso":scope})

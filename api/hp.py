@@ -279,10 +279,10 @@ class handler(BaseHTTPRequestHandler):
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
                 if str(payload.get("action","")).startswith("assistant_"):
-                    if homologacao() and payload.get("action")=="assistant_save":
+                    if homologacao() and payload.get("action") in ("assistant_save","assistant_review_link","assistant_review_discard"):
                         raise PermissionError("Alteração bloqueada na homologação.")
                     from rh_assistant import action as assistant_action
-                    try:return self.json(200,assistant_action(payload,actor))
+                    try:return self.json(200,assistant_action(payload,actor,record_unanswered=not homologacao()))
                     except PermissionError:return self.json(403,{"message":"Acesso ao assistente não autorizado."})
                     except ValueError as e:return self.json(400,{"message":str(e) if payload.get("action")=="assistant_save" else "Pergunta ou consulta inválida."})
                     except Exception:return self.json(503,{"message":"Não foi possível confirmar a informação. Consulte o SIS-HPSUL."})

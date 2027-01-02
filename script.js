@@ -1729,6 +1729,7 @@ function openHpAssistantManagement(returnFocus=null){
         <button type="submit" class="finance-button primary" disabled>Salvar resposta</button>
       </form>
       <p role="status" data-assistant-manage-status></p>
+      <details data-assistant-review><summary>Perguntas não compreendidas</summary><div class="finance-actions"><button type="button" class="finance-button" data-assistant-review-refresh>Atualizar</button></div><p role="status" data-assistant-review-status></p><div data-assistant-review-list></div></details>
     </div>
   </section>`;
   dialog.append(main,hpAssistantFooter());
@@ -1736,7 +1737,47 @@ function openHpAssistantManagement(returnFocus=null){
   const editor=main.querySelector(".hp-assistant-editor"), picker=main.querySelector('[name="artigo"]');
   const status=main.querySelector("[data-assistant-manage-status]");
   const submit=editor.querySelector('button[type="submit"]');
-  let articles=[], current=null, loaded=false, busy=false, closed=false;
+  let articles=[], current=null, loaded=false, busy=false, closed=false, pendingNew=null, reviewBusy=false;
+  const review=main.querySelector("[data-assistant-review]"), reviewStatus=review.querySelector("[data-assistant-review-status]"), reviewList=review.querySelector("[data-assistant-review-list]");
+  async function reviewLoad(){
+    if(reviewBusy||closed)return;
+    reviewBusy=true;reviewStatus.textContent="Consultando…";
+    try{
+      const d=await request({action:"assistant_review_list"});
+      if(closed)return;
+      reviewList.replaceChildren();
+      for(const r of d.perguntas){
+        const card=document.createElement("article");card.className="finance-card";
+        const title=document.createElement("b");title.textContent=r.frase;
+        const meta=document.createElement("p");meta.className="finance-muted";meta.textContent=r.ocorrencias+" ocorrência(s) · "+new Date(r.ultima_em).toLocaleString("pt-BR");
+        const choice=document.createElement("select");choice.setAttribute("aria-label","Resposta oficial");choice.append(new Option("Selecione uma resposta",""),...articles.filter(a=>a.ativo).map(a=>new Option(a.pergunta,String(a.id))));
+        const controls=document.createElement("div");controls.className="finance-actions";
+        for(const [label,kind] of [["Vincular resposta","link"],["Cadastrar resposta","new"],["Descartar","discard"]]){
+          const b=document.createElement("button");b.type="button";b.className="finance-button";b.textContent=label;
+          b.addEventListener("click",async()=>{
+            if(busy||reviewBusy||!loaded)return;
+            if(kind==="new"){
+              picker.value="";selectArticle();pendingNew=r.id;editor.elements.pergunta.value=r.frase;editor.elements.palavras.value=r.frase;editor.elements.resposta.focus();return;
+            }
+            if(kind==="link"&&!choice.value){reviewStatus.textContent="Selecione uma resposta oficial.";return;}
+            if(!confirm("Confirma esta ação?"))return;
+            reviewBusy=true;b.disabled=true;
+            try{
+              await request(kind==="link"?{action:"assistant_review_link",id:r.id,artigo_id:Number(choice.value)}:{action:"assistant_review_discard",id:r.id});
+              if(kind==="link")await load(picker.value);
+              if(pendingNew===r.id)pendingNew=null;
+              reviewBusy=false;await reviewLoad();
+            }catch(e){reviewStatus.textContent=e.message;}finally{reviewBusy=false;b.disabled=false;}
+          });controls.append(b);
+        }
+        card.append(title,meta,choice,controls);reviewList.append(card);
+      }
+      reviewStatus.textContent=d.perguntas.length?d.perguntas.length+" pendente(s).":"Nenhuma pergunta pendente.";
+    }catch(e){if(!closed)reviewStatus.textContent=e.message;}
+    finally{reviewBusy=false;}
+  }
+  review.addEventListener("toggle",()=>{if(review.open)void reviewLoad();});
+  review.querySelector("[data-assistant-review-refresh]").addEventListener("click",()=>void reviewLoad());
   async function request(payload){return hpAssistantRequest(payload);}
   function selectArticle(){
     current=articles.find(a=>String(a.id)===picker.value)||null;
@@ -1762,7 +1803,7 @@ function openHpAssistantManagement(returnFocus=null){
     }catch(error){if(!closed){loaded=false;status.textContent=error.message;}}
     finally{if(!closed){submit.disabled=!loaded;picker.disabled=!loaded;}}
   }
-  picker.addEventListener("change",selectArticle);
+  picker.addEventListener("change",()=>{pendingNew=null;selectArticle();});
   editor.addEventListener("submit",async e=>{
     e.preventDefault();if(!loaded||busy)return;
     const f=editor.elements;
@@ -1775,8 +1816,15 @@ function openHpAssistantManagement(returnFocus=null){
         categoria:f.categoria.value,pergunta:f.pergunta.value,resposta:f.resposta.value,
         palavras_chave:phrases,acesso:f.acesso.value,ativo:f.ativo.checked});
       if(closed)return;
+      const linkedId=pendingNew;pendingNew=null;
       await load(d.artigo.id);
-      if(!closed&&loaded)status.textContent="Resposta oficial salva.";
+      if(!closed&&loaded){
+        status.textContent="Resposta oficial salva.";
+        if(linkedId!==null){
+          try{await request({action:"assistant_review_link",id:linkedId,artigo_id:Number(d.artigo.id)});await reviewLoad();}
+          catch(e){status.textContent="Resposta salva. A revisão permanece pendente; "+e.message;}
+        }
+      }
     }catch(error){if(!closed)status.textContent=error.message;}
     finally{busy=false;if(!closed){submit.disabled=!loaded;picker.disabled=!loaded;}}
   });
@@ -1803,11 +1851,31 @@ function openHpAssistantManagement(returnFocus=null){
   const opener=document.getElementById("hpAssistantTeaserOpen");
   const dialog=document.getElementById("hpAssistantTeaser");
   if(!opener||!dialog||typeof dialog.showModal!=="function")return;
-  setInterval(()=>{
-    if(document.hidden||document.querySelector("dialog[open],.finance-overlay:not([hidden]),.patient-overlay.visible,.summary-overlay.visible")||document.body.classList.contains("modal-open")||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return;
-    opener.classList.add("hp-assistant-vibrate");
-    setTimeout(()=>opener.classList.remove("hp-assistant-vibrate"),1000);
-  },120000);
+  // Re-arm after becoming visible; never vibrate over an open dialog.
+  let vibrationTimer=null, vibrationEnd=null;
+  const vibrationPaused=()=>document.hidden||document.querySelector("dialog[open],.finance-overlay:not([hidden]),.patient-overlay.visible,.summary-overlay.visible")||document.body.classList.contains("modal-open")||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  function syncVibration(){
+    if(vibrationPaused()){
+      if(vibrationTimer!==null)clearTimeout(vibrationTimer);
+      if(vibrationEnd!==null)clearTimeout(vibrationEnd);
+      vibrationTimer=vibrationEnd=null;
+      if(opener.classList.contains("hp-assistant-vibrate"))opener.classList.remove("hp-assistant-vibrate");
+      return;
+    }
+    if(vibrationTimer!==null)return;
+    vibrationTimer=setTimeout(()=>{
+      vibrationTimer=null;
+      if(vibrationPaused()){syncVibration();return;}
+      opener.classList.add("hp-assistant-vibrate");
+      vibrationEnd=setTimeout(()=>{vibrationEnd=null;opener.classList.remove("hp-assistant-vibrate");},1000);
+      syncVibration();
+    },12000);
+  }
+  const vibrationObserver=new MutationObserver(syncVibration);
+  vibrationObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["open","hidden","class"]});
+  document.addEventListener("visibilitychange",syncVibration);
+  window.matchMedia?.("(prefers-reduced-motion: reduce)")?.addEventListener?.("change",syncVibration);
+  syncVibration();
 
   const parts=Array.from(dialog.querySelectorAll("[data-teaser-part]"));
   const messages=dialog.querySelector(".hp-assistant-messages");
