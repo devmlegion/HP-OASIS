@@ -180,6 +180,33 @@ def course_history(repo,row):
                     or instant(data.get("certificado_emitido_em"))!=instant(row.get("certificado_emitido_em"))):
                 raise ValueError("invalid imported certificate history")
             return event
+        expiry=data.get("cancelamento_automatico_prazo")
+        if expiry is not None:
+            audit=repo._request("rpc/hp_rh_curso_expiracao_publicacao_v1",payload={"p_id":row["id"]})
+            if (not isinstance(expiry,dict) or type(expiry.get("dias")) is not int or expiry["dias"]!=7
+                    or expiry.get("origem")!="sis_hpsul" or not isinstance(audit,dict)
+                    or audit.get("solicitacao_id")!=row["id"] or action!="curso_cancelado"
+                    or row["situacao"]!="cancelado" or data.get("id")!=row["id"]
+                    or data.get("situacao")!="cancelado" or data.get("funcionario_discord_id")!=row["funcionario_discord_id"]
+                    or expiry.get("diretor_discord_id")!=audit.get("diretor_discord_id")
+                    or event.get("responsavel_discord_id")!=audit.get("diretor_discord_id")
+                    or event.get("responsavel_nome")!="SIS-HPSUL (automático)"
+                    or row.get("certificado_emitido_em") or row.get("discord_certificado_mensagem_id")
+                    or not instant(audit.get("data_referencia")) or not instant(audit.get("vencimento"))
+                    or not instant(audit.get("cancelado_em")) or not instant(event.get("registrado_em"))
+                    or instant(expiry.get("data_referencia"))!=instant(audit["data_referencia"])
+                    or instant(expiry.get("vencimento"))!=instant(audit["vencimento"])
+                    or instant(row.get("finalizado_em"))!=instant(audit["cancelado_em"])
+                    or instant(data.get("finalizado_em"))!=instant(audit["cancelado_em"])
+                    or instant(audit["cancelado_em"])<instant(audit["vencimento"])):
+                raise ValueError("invalid automatic expiration history")
+            # Fetch the audited history by its exact id; no forged marker can authorize delivery.
+            confirmed=repo._request("rh_historico_funcional",{"id":"eq."+identifier(audit["historico_id"]),
+                "funcionario_discord_id":"eq."+row["funcionario_discord_id"],
+                "select":"tipo_movimentacao,responsavel_nome,responsavel_discord_id,registrado_em,dados_novos","limit":1})
+            if confirmed!=[event]:
+                raise ValueError("expiration audit history differs")
+            return event
         uid=row["funcionario_discord_id"] if action in ("curso_cancelado","curso_reagendamento_aceito","curso_reagendamento_recusado") else row.get("instrutor_discord_id")
         if action=="curso_cancelado" and data.get("cancelamento_exoneracao_id"):
             movements=repo._request("rh_movimentacoes_efetivas",{"id":"eq."+identifier(data["cancelamento_exoneracao_id"]),
@@ -242,6 +269,11 @@ def course_embed(row,event=None):
             field("Regularizado por",event["responsavel_nome"])
             field("Data e hora da regularização",date(event["registrado_em"]))
             field("Certificação importada","Publicação original: "+date(imported["publicado_em"])+" (referência histórica)")
+        elif event.get("dados_novos",{}).get("cancelamento_automatico_prazo"):
+            expiry=event["dados_novos"]["cancelamento_automatico_prazo"]
+            field("Cancelado por","SIS-HPSUL (automático)")
+            field("Prazo vencido em",date(expiry["vencimento"]))
+            field("Data e hora do cancelamento",date(row["finalizado_em"]))
         else:
             _,label,time_label=COURSE_ACTIONS[action]
             field(label,event["responsavel_nome"])

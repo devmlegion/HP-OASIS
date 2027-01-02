@@ -219,8 +219,15 @@ class handler(BaseHTTPRequestHandler):
         except Exception:
             return self.json(500,{"message":"Não foi possível concluir a solicitação."})
     def do_POST(self):
-        route,_=self.route()
+        route,params=self.route()
         try:
+            # Dedicated server-to-server route, not a general session/origin bypass.
+            if route=="rh" and params.get("rotina")=="expiracao-cursos":
+                from rh_course_expiry import authorized, scheduled_publish
+                if not authorized(self.headers.get("Authorization")):
+                    return self.json(403,{"message":"Rotina não autorizada."})
+                result=scheduled_publish()
+                return self.json(200 if result["ok"] else 503,result)
             config=Config.load()
             if self.headers.get("Origin")!=config.origin:
                 return self.json(403,{"message":"Origem da solicitação não autorizada."})

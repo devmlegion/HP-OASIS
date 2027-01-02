@@ -35,6 +35,8 @@ def inventory(repo):
         if len(page)<100:break
     else:raise RepositoryError("Inventário excedeu o limite. Nenhum envio realizado.")
     if len({identifier(r["id"]) for r in rows})!=len(rows):raise RepositoryError("Inventário alterado. Atualize a consulta.")
+    from rh_course_expiry import pending_ids
+    expirations=set(pending_ids(repo))
     mode=None; output=[]
     for off in range(0,len(rows),100):
         batch=rows[off:off+100]; phase,records=state(repo,batch)
@@ -47,6 +49,7 @@ def inventory(repo):
             output.append(dict(id=r["id"],funcionario_discord_id=r["funcionario_discord_id"],nome=r["funcionario_nome"],
                 cidade=r["funcionario_id_cidade"],curso=ALL_COURSES[r["curso_codigo"]][0],situacao=STATES[r["situacao"]],
                 data=r["registrado_em"],revisao=r["atualizado_em"],original=r["discord_mensagem_id"],agrupada=x["mensagem_id"],
+                cancelamento_automatico=r["id"] in expirations and r["situacao"]=="cancelado",
                 regularizacao_importada=bool(r["id"] in IMPORT_REGULARIZATIONS and r["situacao"]=="aprovado"
                     and x["mensagem_id"]==IMPORT_REGULARIZATIONS[r["id"]][2]),
                 confirmado=bool(same and x["confirmado_em"]),incerto=x["incerto"],reserva_estado=x.get("reserva_estado"),
@@ -115,6 +118,9 @@ def action(payload,actor,repo=None,*,opener=safe_open):
         mode,records=state(repo,[r]);x=records[key]
         done=bool(x["confirmado_em"] and instant(x["revisao"])==instant(r["atualizado_em"]) and not x["incerto"])
         return {"ok":done,"message":msg,"mensagem_id":x["mensagem_id"]}
+    if op=="course_grouped_migration_expiry_publish" and set(payload)=={"action","id","conferido"} and payload["conferido"] is True:
+        from rh_course_expiry import publish_expiry
+        return publish_expiry(repo,identifier(payload["id"]),opener=opener)
     if op=="course_grouped_migration_regularize_publish" and set(payload)=={"action","id","conferido"} and payload["conferido"] is True:
         key=identifier(payload["id"])
         expected=IMPORT_REGULARIZATIONS.get(key)

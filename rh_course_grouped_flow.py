@@ -56,7 +56,7 @@ def receipt(repo,uid,token,outcome,mid,event):
         raise RepositoryError("Recibo do agrupamento não confirmado.")
     return value
 
-def deliver_group(repo,row,*,opener=safe_open,history=course_history,visual=None):
+def deliver_group(repo,row,*,opener=safe_open,history=course_history,visual=None,expected_message_id=None):
     """Called only with a server-authorized row; migration authorization is separate."""
     uid=row["funcionario_discord_id"]; key=identifier(row["id"]); token=str(uuid4())
     if row.get("discord_canal_separado") is not True:raise PermissionError("Canal histórico não agrupável.")
@@ -72,6 +72,11 @@ def deliver_group(repo,row,*,opener=safe_open,history=course_history,visual=None
         return row,"Registro salvo. Publicação aguardando conferência ou atualização em andamento."
     if job.get("token")!=token or job.get("funcionario_discord_id")!=uid or job.get("solicitacao_id")!=key:
         return row,"Registro salvo. Reserva divergente; solicite conferência ao RH."
+    if expected_message_id is not None and (not snowflake(expected_message_id) or job.get("mensagem_anterior")!=expected_message_id):
+        # A newly allocated empty page must never be POSTed by an existing-only operation.
+        try:receipt(repo,uid,token,"nao_enviado",None,None)
+        except (RepositoryError,PermissionError,ValueError,KeyError):pass
+        return row,"Registro salvo. Agrupamento original divergente; nenhum envio realizado."
     event=None; mid=None; outcome="nao_enviado"; planned=False
     try:
         event=history(repo,job["snapshot"])
