@@ -1,25 +1,9 @@
 """Publish audited automatic course expirations using the existing group receipt."""
-import hmac
-import os
-
-from supabase_repository import RepositoryError, SupabaseRepository
+from supabase_repository import RepositoryError
 from rh_courses import SELECT, course_history, identifier, instant
 from rh_course_grouped_flow import state, deliver_group
-from rh_course_grouped import ENABLED
 from rh_patient_grouped import snowflake
 from rh_patient_grouped_delivery import safe_open
-
-SECRET_NAME = "HP_COURSE_EXPIRY_SECRET"
-
-
-def authorized(header):
-    """Dedicated credential; never accept a browser cookie or a query-string secret."""
-    if os.environ.get("VERCEL_ENV") != "production" or os.environ.get("HP_HOMOLOGACAO") == "1":
-        return False
-    secret = os.environ.get(SECRET_NAME, "")
-    return (ENABLED and len(secret) >= 32 and isinstance(header, str)
-            and hmac.compare_digest(header.encode("utf-8"), ("Bearer " + secret).encode("utf-8")))
-
 
 def pending_ids(repo):
     data = repo._request("rpc/hp_rh_curso_expiracao_pendentes_v1", payload={})
@@ -74,13 +58,3 @@ def publish_expiry(repo, request_id, *, opener=safe_open):
                 and instant(info["revisao"]) == instant(row["atualizado_em"]))
     return {"ok": done, "message": message, "mensagem_id": mid}
 
-
-def scheduled_publish(repo=None, *, opener=safe_open):
-    """One bounded delivery per invocation. Pending rows remain durable on failure."""
-    repo = repo or SupabaseRepository()
-    ids = pending_ids(repo)
-    if not ids:
-        return {"ok": True, "pendentes": 0, "publicados": 0}
-    result = publish_expiry(repo, ids[0], opener=opener)
-    return {"ok": result["ok"], "pendentes": len(ids) - int(result["ok"]),
-            "publicados": int(result["ok"])}
