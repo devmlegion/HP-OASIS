@@ -264,6 +264,11 @@ class handler(BaseHTTPRequestHandler):
             if route=="presence":
                 return self.json(200,presence_action(config,payload,actor))
             if route=="rh":
+                if str(payload.get("action","")).startswith("assistant_"):
+                    if homologacao() and payload.get("action")=="assistant_save":
+                        raise PermissionError("Alteração bloqueada na homologação.")
+                    from rh_assistant import action as assistant_action
+                    return self.json(200,assistant_action(payload,actor))
                 if str(payload.get("action","")).startswith("monthly_award_"):
                     if homologacao():raise PermissionError("Destaque bloqueado na homologação.")
                     from rh_monthly_award import action as award_action

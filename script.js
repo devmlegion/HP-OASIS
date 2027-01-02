@@ -1563,7 +1563,153 @@ function render() {
   syncCatalogNotice();
 }
 
-// First-look announcement only. No assistant API, no question input, no automatic popup.
+// Assistente funcional: exclusivamente Diretor e Diretora. O teaser original
+// continua inalterado para os demais funcionários.
+function openHpAssistant(start="ask",returnFocus=null){
+  if(!hpDirectionAccess||document.body.classList.contains("modal-open")||
+     document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible, dialog[open]"))return;
+  const teaser=document.getElementById("hpAssistantTeaser");
+  if(!teaser)return;
+  const dialog=document.createElement("dialog");
+  dialog.className="hp-assistant-teaser hp-assistant-functional";
+  dialog.setAttribute("aria-labelledby","hpAssistantFunctionalTitle");
+  const header=teaser.querySelector("header").cloneNode(true);
+  header.querySelector("h2").id="hpAssistantFunctionalTitle";
+  header.querySelector(".hp-assistant-heading p").textContent="Fase de testes • Direção";
+  const close=header.querySelector("button");
+  close.removeAttribute("id");
+  close.setAttribute("aria-label","Fechar assistente");
+  dialog.append(header);
+  const main=document.createElement("div");
+  main.className="hp-assistant-functional-main";
+  main.innerHTML=`<div class="finance-tabs hp-assistant-tabs">
+    <button type="button" data-assistant-tab="ask">Perguntar</button>
+    <button type="button" data-assistant-tab="manage">Base de conhecimento</button>
+  </div>
+  <section data-assistant-panel="ask">
+    <div class="hp-assistant-messages hp-assistant-conversation" aria-live="polite"></div>
+    <form class="hp-assistant-question">
+      <label for="hpAssistantQuestion">Sua pergunta sobre o SIS-HPSUL</label>
+      <textarea id="hpAssistantQuestion" name="pergunta" maxlength="300" rows="2" required placeholder="Ex.: Quando uma solicitação de curso vence?"></textarea>
+      <button type="submit" class="finance-button primary">Perguntar</button>
+    </form>
+  </section>
+  <section data-assistant-panel="manage" hidden>
+    <div class="hp-assistant-management">
+      <label>Resposta oficial<select name="artigo"><option value="">Nova resposta</option></select></label>
+      <form class="hp-assistant-editor">
+        <label>Categoria<select name="categoria" required></select></label>
+        <label>Pergunta<input name="pergunta" maxlength="300" required></label>
+        <label>Resposta oficial<textarea name="resposta" maxlength="3000" rows="5" required></textarea></label>
+        <label>Frases de busca (uma por linha)<textarea name="palavras" maxlength="1452" rows="3"></textarea></label>
+        <label>Acesso previsto<select name="acesso"><option value="direcao">Direção</option><option value="funcionarios">Funcionários (liberação futura)</option></select></label>
+        <label class="hp-assistant-check"><input type="checkbox" name="ativo" checked> Resposta ativa</label>
+        <small>A liberação atual permanece exclusiva da Direção, independentemente do acesso previsto.</small>
+        <button type="submit" class="finance-button primary" disabled>Salvar resposta</button>
+      </form>
+      <p role="status" data-assistant-manage-status></p>
+    </div>
+  </section>`;
+  dialog.append(main,teaser.querySelector("footer").cloneNode(true));
+  document.body.append(dialog);
+  const ask=main.querySelector(".hp-assistant-question"), conversation=main.querySelector(".hp-assistant-conversation");
+  const editor=main.querySelector(".hp-assistant-editor"), picker=main.querySelector('[name="artigo"]');
+  const status=main.querySelector("[data-assistant-manage-status]");
+  const submit=editor.querySelector('button[type="submit"]');
+  let articles=[], current=null, loaded=false, busy=false, closed=false;
+  function bubble(value,user=false,caption=""){
+    const b=document.createElement("div");
+    b.className="hp-assistant-bubble"+(user?" hp-assistant-user-bubble":"");
+    if(caption){const c=document.createElement("small");c.textContent=caption;b.append(c);}
+    const p=document.createElement("div");p.textContent=value;b.append(p);
+    conversation.append(b);conversation.scrollTop=conversation.scrollHeight;
+    return b;
+  }
+  bubble("Olá! Posso responder perguntas sobre o SIS-HPSUL com base nas orientações oficiais cadastradas pela Direção.");
+  async function request(payload){
+    return (await documentControlRequest(payload)).json();
+  }
+  function selectArticle(){
+    current=articles.find(a=>String(a.id)===picker.value)||null;
+    editor.elements.categoria.value=current?.categoria||editor.elements.categoria.options[0]?.value||"";
+    editor.elements.pergunta.value=current?.pergunta||"";
+    editor.elements.resposta.value=current?.resposta||"";
+    editor.elements.palavras.value=(current?.palavras_chave||[]).join("\n");
+    editor.elements.acesso.value=current?.acesso||"direcao";
+    editor.elements.ativo.checked=current?.ativo??true;
+  }
+  async function load(selected=""){
+    submit.disabled=true;picker.disabled=true;status.textContent="Consultando a base...";
+    try{
+      const d=await request({action:"assistant_list"});
+      if(closed)return;
+      articles=d.artigos;
+      const options=articles.map(a=>new Option(a.categoria+" — "+a.pergunta+(a.ativo?"":" (inativa)"),String(a.id)));
+      picker.replaceChildren(new Option("Nova resposta",""),...options);
+      editor.elements.categoria.replaceChildren(...d.categorias.map(c=>new Option(c,c)));
+      picker.value=String(selected);
+      selectArticle();loaded=true;
+      status.textContent=articles.length+" respostas cadastradas.";
+    }catch(error){if(!closed){loaded=false;status.textContent=error.message;}}
+    finally{if(!closed){submit.disabled=!loaded;picker.disabled=!loaded;}}
+  }
+  function tab(name){
+    main.querySelectorAll("[data-assistant-tab]").forEach(b=>{
+      const active=b.dataset.assistantTab===name;b.classList.toggle("active",active);b.setAttribute("aria-pressed",String(active));
+    });
+    main.querySelectorAll("[data-assistant-panel]").forEach(s=>s.hidden=s.dataset.assistantPanel!==name);
+    if(name==="manage"&&!loaded&&!picker.disabled)void load();
+  }
+  main.querySelectorAll("[data-assistant-tab]").forEach(b=>b.addEventListener("click",()=>tab(b.dataset.assistantTab)));
+  picker.addEventListener("change",selectArticle);
+  ask.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const q=ask.elements.pergunta.value.trim(), button=ask.querySelector("button");
+    if(!q||button.disabled)return;
+    button.disabled=true;ask.elements.pergunta.value="";bubble(q,true);
+    const pending=bubble("Consultando a base oficial...");
+    try{
+      const d=await request({action:"assistant_ask",pergunta:q});
+      if(closed)return;
+      pending.remove();bubble(d.resposta,false,d.encontrada?d.categoria:"");
+    }catch(error){if(!closed){pending.remove();bubble(error.message);}}
+    finally{if(!closed){button.disabled=false;ask.elements.pergunta.focus();}}
+  });
+  editor.addEventListener("submit",async e=>{
+    e.preventDefault();if(!loaded||busy)return;
+    const f=editor.elements;
+    const phrases=f.palavras.value.split("\n").map(v=>v.trim()).filter(Boolean);
+    if(phrases.length>12||phrases.some(v=>v.length>120)){status.textContent="Informe até 12 frases de busca, de até 120 caracteres cada.";return;}
+    busy=true;submit.disabled=true;picker.disabled=true;
+    status.textContent="Salvando...";
+    try{
+      const d=await request({action:"assistant_save",id:current?.id??null,versao:current?.versao??null,
+        categoria:f.categoria.value,pergunta:f.pergunta.value,resposta:f.resposta.value,
+        palavras_chave:phrases,acesso:f.acesso.value,ativo:f.ativo.checked});
+      if(closed)return;
+      await load(d.artigo.id);
+      if(!closed&&loaded)status.textContent="Resposta oficial salva.";
+    }catch(error){if(!closed)status.textContent=error.message;}
+    finally{busy=false;if(!closed){submit.disabled=!loaded;picker.disabled=!loaded;}}
+  });
+  function dismiss(){
+    if(closed)return;
+    closed=true;
+    if(dialog.open)dialog.close();
+    dialog.remove();
+    if(!document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible, dialog[open]"))document.body.classList.remove("modal-open");
+    (returnFocus||document.getElementById("hpAssistantTeaserOpen"))?.focus({preventScroll:true});
+  }
+  close.addEventListener("click",dismiss);
+  dialog.addEventListener("cancel",e=>{e.preventDefault();dismiss();});
+  dialog.addEventListener("keydown",e=>{if(e.key==="Escape")e.stopPropagation();});
+  dialog.addEventListener("close",dismiss);
+  try{dialog.showModal();}catch{dialog.remove();return;}
+  document.body.classList.add("modal-open");
+  tab(start);
+}
+
+// Original first-look announcement for other employees.
 (function bindAssistantTeaser(){
   const opener=document.getElementById("hpAssistantTeaserOpen");
   const dialog=document.getElementById("hpAssistantTeaser");
@@ -1591,6 +1737,7 @@ function render() {
   opener.addEventListener("click",()=>{
     if(dialog.open||document.body.classList.contains("modal-open")||
        document.querySelector(".finance-overlay:not([hidden]), .patient-overlay.visible, .summary-overlay.visible, dialog[open]"))return;
+    if(hpDirectionAccess){openHpAssistant("ask",opener);return;}
     clearTimers();
     parts.forEach(p=>p.hidden=true);
     messages.scrollTop=0;
@@ -1685,6 +1832,7 @@ catalog.addEventListener("click", event => {
   if(courseButton){openCertificateReprint(courseButton.dataset.reprintCourse||trainingCode[courseButton.dataset.trainingCourse]);return;}
   if(event.target.closest("[data-availability-admin]")){openAvailabilityAdmin();return;}
   if(event.target.closest("[data-surgery-authorization]")){openSurgeryAuthorization();return;}
+  if(event.target.closest("[data-assistant-manage]")){openHpAssistant("manage",event.target.closest("[data-assistant-manage]"));return;}
   if(event.target.closest("[data-protocol-management]")){openProtocolManagement();return;}
   if(event.target.closest("[data-prontuario-open]")){openProntuario();return;}
   const actionButton = event.target.closest("[data-action]");
@@ -2187,7 +2335,7 @@ function pendingClinicalCard(){
   return hpDocumentPerms.gerenciar_provas===true?`<button type="button" class="specialty-card" data-clinical-pending><span class="specialty-card-icon">${categoryIcon("stethoscope")}</span><span class="specialty-card-copy"><strong>Atendimentos clínicos pendentes</strong><small>Revisão pela Direção após 24h</small></span><span data-clinical-pending-count class="rh-notice-badge" ${hpClinicalPending?"":"hidden"}>${hpClinicalPending}</span><span class="specialty-card-arrow">→</span></button>`:"";
 }
 function administrativeCards(){
-  return monthlyAwardCard()+(typeof HP_COURSE_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_COURSE_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-course-grouped-admin><span class="specialty-card-icon">'+categoryIcon("graduationCap")+'</span><span class="specialty-card-copy"><strong>Publicações de cursos</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(typeof HP_DISCORD_CONFIG_AVAILABLE!=="undefined"&&HP_DISCORD_CONFIG_AVAILABLE?'<button type="button" class="specialty-card" data-discord-config><span class="specialty-card-icon">'+categoryIcon("discord")+'</span><span class="specialty-card-copy"><strong>Configuração do Discord</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess&&typeof HP_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-grouped-migration><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Migração de documentos</strong><small>Conferência temporária da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("lock")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
+  return (hpDirectionAccess?'<button type="button" class="specialty-card" data-assistant-manage><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Base de conhecimento do Assistente</strong><small>Respostas oficiais do SIS-HPSUL</small></span><span class="specialty-card-arrow">→</span></button>':"")+monthlyAwardCard()+(typeof HP_COURSE_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_COURSE_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-course-grouped-admin><span class="specialty-card-icon">'+categoryIcon("graduationCap")+'</span><span class="specialty-card-copy"><strong>Publicações de cursos</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(typeof HP_DISCORD_CONFIG_AVAILABLE!=="undefined"&&HP_DISCORD_CONFIG_AVAILABLE?'<button type="button" class="specialty-card" data-discord-config><span class="specialty-card-icon">'+categoryIcon("discord")+'</span><span class="specialty-card-copy"><strong>Configuração do Discord</strong></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess&&typeof HP_GROUPED_MIGRATION_AVAILABLE!=="undefined"&&HP_GROUPED_MIGRATION_AVAILABLE?'<button type="button" class="specialty-card" data-grouped-migration><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Migração de documentos</strong><small>Conferência temporária da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"")+(hpDirectionAccess?'<button type="button" class="specialty-card" data-availability-admin><span class="specialty-card-icon">'+categoryIcon("lock")+'</span><span class="specialty-card-copy"><strong>Disponibilidade dos serviços</strong></span><span class="specialty-card-arrow">→</span></button>':"")+ (typeof adminHomeCards==="function"?adminHomeCards():"")+proofManagementCard()+pendingClinicalCard()+(hpDocumentPerms.gerenciar_provas===true?'<button type="button" class="specialty-card" data-protocol-management><span class="specialty-card-icon">'+categoryIcon("clipboard")+'</span><span class="specialty-card-copy"><strong>Gerenciar Protocolos de Atendimento</strong><small>Exclusivo da Direção</small></span><span class="specialty-card-arrow">→</span></button>':"");
 }
 function rhHomeCards(){
   return rhAbsenceCard()+`<button type="button" class="specialty-card rh-service-card" data-rh-open="courses" data-rh-course-entry hidden><span class="specialty-card-icon">${categoryIcon("graduationCap")}</span><span class="specialty-card-copy"><strong>Solicitar cursos</strong><small data-rh-course-label>Aeromédico, Socorrista ou GAM</small></span>${rhNoticeBadge("student")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="record"><span class="specialty-card-icon">${categoryIcon("idCard")}</span><span class="specialty-card-copy"><strong>Minha ficha funcional</strong><small>Cadastro e histórico profissional</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="management" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("users")}</span><span class="specialty-card-copy"><strong>Gestão de RH</strong><small>Quadro de funcionários</small></span><span class="specialty-card-arrow" aria-hidden="true">→</span></button><button type="button" class="specialty-card rh-service-card" data-rh-open="admissions" data-rh-management-entry hidden><span class="specialty-card-icon">${categoryIcon("calendar")}</span><span class="specialty-card-copy"><strong>Avaliação de funcionários</strong><small>Admissões com sete dias ou mais</small></span>${rhNoticeBadge("admission")}<span class="specialty-card-arrow" aria-hidden="true">→</span></button>${rhHabilitationCard()}<p class="finance-muted" data-rh-access-status role="status"></p>`;

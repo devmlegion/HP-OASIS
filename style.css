@@ -2465,3 +2465,21 @@ body::before { inset: 10% 7.5%; background-size: contain; }
 
 /* Acao destrutiva, exclusiva da limpeza de publicacoes de cursos. */
 .finance-button.hp-course-cleanup-danger{background:#b91c1c;color:#fff;border-color:#b91c1c}
+
+/* Assistente funcional: preserva o ícone, cabeçalho e rodapé da apresentação. */
+.hp-assistant-functional[open]{width:min(580px,calc(100% - 24px))}
+.hp-assistant-functional-main{min-height:0;overflow:auto;padding:12px 16px;overscroll-behavior:contain}
+.hp-assistant-functional [hidden]{display:none!important}
+.hp-assistant-tabs{display:flex;gap:8px;margin-bottom:12px}
+.hp-assistant-tabs button{flex:1}
+.hp-assistant-conversation{padding:0 0 12px;min-height:110px;max-height:min(38vh,330px)}
+.hp-assistant-user-bubble{align-self:flex-end;background:var(--accent-light);border-radius:12px 12px 4px 12px}
+.hp-assistant-bubble small{display:block;font-size:11px;color:var(--muted);margin-bottom:4px}
+.hp-assistant-functional form,.hp-assistant-management{display:grid;gap:10px}
+.hp-assistant-functional label{display:grid;gap:5px;font-size:12px;font-weight:600}
+.hp-assistant-functional input:not([type=checkbox]),.hp-assistant-functional textarea,.hp-assistant-functional select{width:100%;min-width:0;box-sizing:border-box;padding:9px;border:1px solid var(--border);border-radius:8px;background:var(--surface-light);color:var(--text);font:inherit;font-size:14px}
+.hp-assistant-functional textarea{resize:vertical}
+.hp-assistant-functional label.hp-assistant-check{display:flex;align-items:center;gap:8px}
+.hp-assistant-management small,.hp-assistant-management [role=status]{font-size:12px;line-height:1.4;color:var(--muted)}
+.hp-assistant-management [role=status]{overflow-wrap:anywhere}
+@media(max-width:600px){.hp-assistant-functional-main{padding:10px 12px}.hp-assistant-conversation{max-height:30vh}}
