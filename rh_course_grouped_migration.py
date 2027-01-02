@@ -10,7 +10,7 @@ from rh_course_grouped_flow import state,deliver_group
 from rh_course_grouped import ENABLED as GROUPED_ENABLED
 from rh_course_grouped_delivery import GUILD,CHANNEL,prepared,acknowledged
 from rh_patient_grouped_delivery import safe_open,decode_response
-from rh_courses import SELECT,ALL_COURSES,STATES,identifier,instant,course_history
+from rh_courses import SELECT,ALL_COURSES,STATES,identifier,instant,course_history,IMPORT_REGULARIZATIONS
 from rh_course_grouped import render_payload
 from discord_documents import webhook_url
 from rh_patient_grouped import snowflake
@@ -47,6 +47,8 @@ def inventory(repo):
             output.append(dict(id=r["id"],funcionario_discord_id=r["funcionario_discord_id"],nome=r["funcionario_nome"],
                 cidade=r["funcionario_id_cidade"],curso=ALL_COURSES[r["curso_codigo"]][0],situacao=STATES[r["situacao"]],
                 data=r["registrado_em"],revisao=r["atualizado_em"],original=r["discord_mensagem_id"],agrupada=x["mensagem_id"],
+                regularizacao_importada=bool(r["id"] in IMPORT_REGULARIZATIONS and r["situacao"]=="aprovado"
+                    and x["mensagem_id"]==IMPORT_REGULARIZATIONS[r["id"]][2]),
                 confirmado=bool(same and x["confirmado_em"]),incerto=x["incerto"],reserva_estado=x.get("reserva_estado"),
                 reserva_solicitacao=x.get("reserva_solicitacao")))
     if mode is None:
@@ -113,6 +115,29 @@ def action(payload,actor,repo=None,*,opener=safe_open):
         mode,records=state(repo,[r]);x=records[key]
         done=bool(x["confirmado_em"] and instant(x["revisao"])==instant(r["atualizado_em"]) and not x["incerto"])
         return {"ok":done,"message":msg,"mensagem_id":x["mensagem_id"]}
+    if op=="course_grouped_migration_regularize_publish" and set(payload)=={"action","id","conferido"} and payload["conferido"] is True:
+        key=identifier(payload["id"])
+        expected=IMPORT_REGULARIZATIONS.get(key)
+        if not expected:raise PermissionError("Regularização não autorizada.")
+        audit=repo._request("rpc/hp_rh_regularizacao_importada_alvo_v1",payload={"p_diretor":actor["discord_id"],"p_id":key})
+        if audit!={"id":key,"agrupamento":expected[2],"certificado":expected[1]}:
+            raise RepositoryError("Regularização divergente.")
+        rows=repo._request("rh_solicitacoes_cursos",{"id":"eq."+key,"discord_canal_separado":"eq.true","select":SELECT,"limit":1})
+        if not isinstance(rows,list) or len(rows)!=1 or rows[0]["id"]!=key:
+            raise ValueError("Solicitação não localizada.")
+        r=rows[0];mode,records=state(repo,[r]);x=records[key]
+        if (mode!="agrupado" or x["mensagem_id"]!=expected[2] or x["incerto"] or x.get("reserva_estado")
+                or r["situacao"]!="aprovado" or r["curso_codigo"]!="socorrista"
+                or r.get("discord_certificado_mensagem_id")!=expected[1]):
+            raise PermissionError("Agrupamento ou certificado divergente. Nenhum envio realizado.")
+        event=course_history(repo,r)
+        if not event or not event.get("dados_novos",{}).get("regularizacao_certificado_importado"):
+            raise RepositoryError("Histórico da regularização não confirmado.")
+        _,message=deliver_group(repo,r,opener=opener)
+        mode,records=state(repo,[r]);x=records[key]
+        done=bool(mode=="agrupado" and x["mensagem_id"]==expected[2] and x["confirmado_em"]
+                  and instant(x["revisao"])==instant(r["atualizado_em"]) and not x["incerto"])
+        return {"ok":done,"message":message,"mensagem_id":x["mensagem_id"]}
     if op=="course_grouped_migration_reconcile" and set(payload)=={"action","id","mensagem","conferido"} and payload["conferido"] is True:
         return reconcile(repo,actor,identifier(payload["id"]),payload["mensagem"],opener=opener)
     if op=="course_grouped_migration_release" and set(payload)=={"action","id","conferido"} and payload["conferido"] is True:

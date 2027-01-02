@@ -127,6 +127,13 @@ def legacy_course_embed(row):
 
 # Match the transition to the claimed publication snapshot, not to the
 # user who happens to trigger (or retry) the Discord delivery.
+# Exact imported certificates approved for the one-time administrative repair.
+IMPORT_REGULARIZATIONS={
+    "893da929-791b-40ef-a7e2-25de2b0019ed":("443771d8-25b6-414a-aee6-30e46f221cc9","1584262800950431816","1588687400706637966"),
+    "b03e274c-3b93-45db-9ad3-af0c3903fa22":("f46e45cf-34e6-43f4-8a8e-73a43d0a2fb9","1584357303090552903","1588687448865775667"),
+    "df5ae8d2-1228-4c3f-acec-4368b55ad3d0":("6786b694-c583-49fd-a973-ec8f0b0a2ed1","1584262935352447208","1588686149512077445"),
+}
+
 COURSE_ACTIONS={
     "curso_agendado":("agendado","Confirmado por","Data e hora da confirmação"),
     "curso_reagendamento_aceito":("agendado","Confirmado por","Data e hora da confirmação"),
@@ -153,6 +160,26 @@ def course_history(repo,row):
         event=events[0]
         data=event["dados_novos"]
         action=event["tipo_movimentacao"]
+        imported=data.get("regularizacao_certificado_importado")
+        if imported is not None:
+            expected=IMPORT_REGULARIZATIONS.get(row["id"])
+            if (not expected or not isinstance(imported,dict) or action!="curso_aprovado"
+                    or row["curso_codigo"]!="socorrista" or row["situacao"]!="aprovado"
+                    or data.get("id")!=row["id"] or data.get("funcionario_discord_id")!=row["funcionario_discord_id"]
+                    or data.get("situacao")!="aprovado" or imported.get("formacao_id")!=expected[0]
+                    or imported.get("mensagem_id")!=expected[1] or imported.get("referencia")!="publicacao_original"
+                    or imported.get("instrutor_discord_id")!=row.get("instrutor_discord_id")
+                    or not row.get("instrutor_discord_id") or not imported.get("diretor_discord_id")
+                    or event.get("responsavel_discord_id")!=imported["diretor_discord_id"]
+                    or not isinstance(event.get("responsavel_nome"),str) or not event["responsavel_nome"].strip()
+                    or not instant(event.get("registrado_em"))
+                    or not instant(imported.get("publicado_em"))
+                    or instant(imported["publicado_em"])!=instant(row.get("certificado_emitido_em"))
+                    or instant(imported["publicado_em"])!=instant(row.get("finalizado_em"))
+                    or instant(data.get("finalizado_em"))!=instant(row.get("finalizado_em"))
+                    or instant(data.get("certificado_emitido_em"))!=instant(row.get("certificado_emitido_em"))):
+                raise ValueError("invalid imported certificate history")
+            return event
         uid=row["funcionario_discord_id"] if action in ("curso_cancelado","curso_reagendamento_aceito","curso_reagendamento_recusado") else row.get("instrutor_discord_id")
         if action=="curso_cancelado" and data.get("cancelamento_exoneracao_id"):
             movements=repo._request("rh_movimentacoes_efetivas",{"id":"eq."+identifier(data["cancelamento_exoneracao_id"]),
@@ -209,9 +236,16 @@ def course_embed(row,event=None):
     field("Situação","CONFIRMADO" if state=="agendado" else STATES[state].upper())
     action=event["tipo_movimentacao"] if event else None
     if event:
-        _,label,time_label=COURSE_ACTIONS[action]
-        field(label,event["responsavel_nome"])
-        field(time_label,date(event["registrado_em"]))
+        imported=event.get("dados_novos",{}).get("regularizacao_certificado_importado")
+        if imported is not None:
+            field("Instrutor responsável",row["instrutor_nome"])
+            field("Regularizado por",event["responsavel_nome"])
+            field("Data e hora da regularização",date(event["registrado_em"]))
+            field("Certificação importada","Publicação original: "+date(imported["publicado_em"])+" (referência histórica)")
+        else:
+            _,label,time_label=COURSE_ACTIONS[action]
+            field(label,event["responsavel_nome"])
+            field(time_label,date(event["registrado_em"]))
     elif state!="pendente":
         field("Responsável pela ação","Não identificado no histórico")
     if row.get("instrutor_nome") and (not event or action in ("curso_reagendamento_aceito","curso_reagendamento_recusado","curso_cancelado")):
