@@ -3589,9 +3589,9 @@ document.addEventListener("click",async e=>{
   const summary=overlay.querySelector("[data-course-grouped-summary]"),status=overlay.querySelector("[role=status]"),
     confirmation=overlay.querySelector("[data-course-grouped-confirm]"),list=overlay.querySelector("[data-course-grouped-list]");
   const rpc=async(op,extra={})=>(await documentControlRequest({action:"course_grouped_migration_"+op,...extra})).json();
-  let busy=false,data=null,confirm=null;const checked=new Map();
+  let busy=false,data=null,confirm=null,cleanup=null;const checked=new Map();
   const esc=escapeHTML;
-  const button=(op,label,id="",disabled=false)=>'<button type="button" class="finance-button" data-cg-op="'+op+'" data-cg-id="'+esc(id)+'" '+(busy||disabled?"disabled":"")+'>'+esc(label)+'</button>';
+  const button=(op,label,id="",disabled=false)=>'<button type="button" class="finance-button'+(op==="cleanup"?" hp-course-cleanup-danger":"")+'" data-cg-op="'+op+'" data-cg-id="'+esc(id)+'" '+(busy||disabled?"disabled":"")+'>'+esc(label)+'</button>';
   const labels={individual:"Publicações individuais",migracao:"Migração em andamento",agrupado:"Agrupamento ativo"};
   function draw(){
     if(!overlay.isConnected||!data)return;
@@ -3599,6 +3599,13 @@ document.addEventListener("click",async e=>{
     const validated=data.solicitacoes.every(x=>checked.get(x.id)===x.revisao);
     summary.innerHTML='<div class="finance-card"><strong>'+esc(labels[data.modo]||data.modo)+'</strong><p>'+done+' / '+data.total+' solicitações confirmadas · '+data.funcionarios+' funcionários</p><div class="finance-actions">'+button("refresh","Atualizar")+
       (data.modo==="individual"?button("check","Conferir todas")+button("start","Iniciar migração","",!validated):data.modo==="migracao"?button("all","Publicar pendentes","",locked||done===data.total)+button("finish","Concluir migração","",locked||done!==data.total):"")+'</div></div>';
+    if(data.modo==="agrupado"&&cleanup){
+      const finished=cleanup.restantes===0;
+      summary.innerHTML+='<div class="finance-card"><strong>Limpeza de publicações antigas</strong>'+
+        '<p>'+cleanup.total+' mensagens antigas · '+cleanup.excluidas+' excluídas · '+cleanup.ausentes+' já ausentes · '+cleanup.restantes+' restantes</p>'+
+        '<progress style="width:100%" max="'+cleanup.total+'" value="'+(cleanup.excluidas+cleanup.ausentes)+'" aria-label="Limpeza de mensagens antigas"></progress>'+
+        '<div class="finance-actions">'+(finished?'✓ Limpeza concluída':cleanup.espera>0?'Aguarde '+cleanup.espera+' segundos e atualize.':button("cleanup","Limpar mensagens antigas"))+'</div></div>';
+    }
     const groups=new Map();for(const x of data.solicitacoes){if(!groups.has(x.funcionario_discord_id))groups.set(x.funcionario_discord_id,[]);groups.get(x.funcionario_discord_id).push(x);}
     list.innerHTML=Array.from(groups.values(),rows=>{
       const latest=rows[rows.length-1],c=rows.filter(x=>x.confirmado&&!x.incerto).length;
@@ -3612,8 +3619,15 @@ document.addEventListener("click",async e=>{
         data.modo==="migracao"?button("publish","Publicar agrupamento",x.id):"Pendente")+'</div></div>').join("")+'</article>';
     }).join("");
   }
-  const prompts={start:"Iniciar migração? Novos registros continuarão sendo salvos; seus comunicados aguardam o novo agrupamento.",all:"Publicar as solicitações pendentes em ordem cronológica? Nenhuma mensagem antiga será excluída.",finish:"Ativar o agrupamento definitivo? Confira as publicações no Discord antes de confirmar.",publish:"Publicar esta solicitação no agrupamento? O registro original será preservado.",reconcile:"Informe o ID ou link da mensagem agrupada encontrada no Discord. Nenhum novo envio será realizado.",release:"Liberar somente uma reserva anterior ao envio? Reservas que já possam ter enviado uma mensagem permanecem bloqueadas."};
-  async function load(){data=await rpc("list");draw();}
+  const prompts={cleanup:"Excluir somente as mensagens individuais antigas ainda registradas? A exclusão é permanente. As mensagens agrupadas, solicitações, certificados e históricos serão preservados.",start:"Iniciar migração? Novos registros continuarão sendo salvos; seus comunicados aguardam o novo agrupamento.",all:"Publicar as solicitações pendentes em ordem cronológica? Nenhuma mensagem antiga será excluída.",finish:"Ativar o agrupamento definitivo? Confira as publicações no Discord antes de confirmar.",publish:"Publicar esta solicitação no agrupamento? O registro original será preservado.",reconcile:"Informe o ID ou link da mensagem agrupada encontrada no Discord. Nenhum novo envio será realizado.",release:"Liberar somente uma reserva anterior ao envio? Reservas que já possam ter enviado uma mensagem permanecem bloqueadas."};
+  async function load(){
+    data=await rpc("list");cleanup=null;
+    if(data.modo==="agrupado"){
+      try{cleanup=await rpc("cleanup_list");}
+      catch(_){status.textContent="Controle de limpeza indisponível. Consulte o estado antes de continuar.";}
+    }
+    draw();
+  }
   function ask(op,id){
     confirm={op,id};const row=data.solicitacoes.find(x=>x.id===id);
     confirmation.innerHTML='<div class="finance-card"><p>'+esc(prompts[op])+'</p>'+
@@ -3652,7 +3666,18 @@ document.addEventListener("click",async e=>{
         await load();return;
       }
 
-      if(choice.op==="all"){
+      if(choice.op==="cleanup"){
+        const target=cleanup?.restantes||0;
+        for(let i=0;i<target;i++){
+          if(!overlay.isConnected)break;
+          status.textContent="Conferindo e limpando "+(i+1)+" de "+target+"...";
+          const result=await rpc("cleanup_step",{conferido:true});
+          if(!result.ok){status.textContent=result.message||"Limpeza interrompida. Atualize antes de continuar.";break;}
+          await load();
+          if(result.concluido||cleanup?.restantes===0){status.textContent="Limpeza concluída. Confira o Discord.";break;}
+          if(!cleanup||cleanup.espera>0)break;
+        }
+      }else if(choice.op==="all"){
         const target=data.solicitacoes.filter(x=>!x.confirmado&&!x.incerto&&!x.reserva_estado);
         for(let i=0;i<target.length;i++){
           if(!overlay.isConnected)break;

@@ -2462,3 +2462,6 @@ body::before { inset: 10% 7.5%; background-size: contain; }
 .hp-assistant-footer-logo>img{display:block;width:100%;height:auto;object-fit:contain}
 @media(max-width:600px){.hp-assistant-launch{flex-basis:32px;width:32px}.hp-assistant-launch svg{width:22px;height:22px}.hp-assistant-header{padding:12px}.hp-assistant-messages{padding:12px}.hp-assistant-bubble{font-size:13px}.hp-assistant-footer{font-size:10px;padding:10px}}
 @media(prefers-reduced-motion:reduce){.hp-assistant-bubble:not([hidden]){animation:none}.hp-assistant-launch svg{transition:none;transform:none!important}}
+
+/* Acao destrutiva, exclusiva da limpeza de publicacoes de cursos. */
+.finance-button.hp-course-cleanup-danger{background:#b91c1c;color:#fff;border-color:#b91c1c}

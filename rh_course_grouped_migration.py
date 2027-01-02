@@ -82,6 +82,13 @@ def action(payload,actor,repo=None,*,opener=safe_open):
     require_director(actor,repo)
     op=payload.get("action")
     if op=="course_grouped_migration_list" and set(payload)=={"action"}:return inventory(repo)
+    if op=="course_grouped_migration_cleanup_list" and set(payload)=={"action"}:
+        from rh_course_grouped_cleanup import summary
+        return summary(repo,actor)
+    if op=="course_grouped_migration_cleanup_step" and set(payload)=={"action","conferido"} and payload["conferido"] is True:
+        from rh_course_grouped_cleanup import step
+        return step(repo,actor,opener=opener)
+
     if op in ("course_grouped_migration_start","course_grouped_migration_finish") and set(payload)=={"action","conferido"} and payload["conferido"] is True:
         mode="migracao" if op.endswith("_start") else "agrupado"
         result=repo._request("rpc/hp_curso_agrupado_fase_v1",payload={"p_diretor":actor["discord_id"],"p_modo":mode})
